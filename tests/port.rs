@@ -30,6 +30,7 @@ fn command(config: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_home-dock"));
     command
         .env_remove("PORT")
+        .env_remove("UNIX_SOCKET")
         .env("LOG_LEVEL", "off")
         .env("DOCK_CONFIG", config);
     command
@@ -130,4 +131,57 @@ fn invalid_port_fails_startup_with_an_explicit_error() {
             .expect("read stderr");
         assert!(error.contains("PORT"), "{port:?}: {error}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_socket_serves_healthz_replaces_stale_file_and_sets_permissions() {
+    use std::os::unix::{fs::PermissionsExt, net::UnixStream};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = write_config(dir.path());
+    let sock = dir.path().join("dock.sock");
+    std::fs::write(&sock, b"stale").expect("write stale file");
+
+    let mut server = Server(
+        command(&config)
+            .env("UNIX_SOCKET", &sock)
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("spawn"),
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut stream = loop {
+        assert!(
+            server.0.try_wait().expect("try_wait").is_none(),
+            "server exited early"
+        );
+        if let Ok(stream) = UnixStream::connect(&sock) {
+            break stream;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "UNIX_SOCKET listener did not start"
+        );
+        thread::sleep(Duration::from_millis(20));
+    };
+
+    let mode = std::fs::metadata(&sock)
+        .expect("socket metadata")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o666, "socket must allow peer proxy container access");
+
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .expect("timeout");
+    stream
+        .write_all(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .expect("write");
+    let mut response = String::new();
+    stream.read_to_string(&mut response).expect("read");
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(response.ends_with("\r\n\r\nok\n"), "{response}");
 }

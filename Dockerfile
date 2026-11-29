@@ -26,7 +26,8 @@ COPY --from=frontend /app/client/dist ./client/dist
 RUN cargo build --locked --release
 
 FROM debian:bookworm-slim AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /run/home-dock && chown 10001:10001 /run/home-dock
 WORKDIR /app
 COPY --from=backend /app/target/release/home-dock /usr/local/bin/home-dock
 ENV PORT=3000

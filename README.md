@@ -54,6 +54,8 @@ target/release/home-dock --check dock.yaml
 DOCK_CONFIG=./dock.yaml PORT=3000 target/release/home-dock
 ```
 
+To place `home-dock` behind a reverse proxy (such as nginx) without exposing an extra TCP port, set `UNIX_SOCKET=/run/home-dock/dock.sock` instead of `PORT`.
+
 ## API
 
 | Route | Description |
