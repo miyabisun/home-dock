@@ -1,0 +1,319 @@
+pub mod config;
+pub mod probe;
+
+use crate::probe::DockState;
+use axum::{
+    Json, Router,
+    extract::{Path as UrlPath, State},
+    http::{StatusCode, Uri, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use serde::Serialize;
+use std::sync::Arc;
+use tower_http::trace::TraceLayer;
+
+static UI: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/client/dist");
+
+#[derive(Serialize)]
+struct HealthResponse {
+    status: &'static str,
+    version: &'static str,
+}
+
+pub fn app(state: Arc<DockState>) -> Router {
+    let api = Router::new()
+        .route("/health", get(api_health))
+        .route("/dock", get(api_dock))
+        .route("/refresh", post(api_refresh))
+        .route("/services/{id}/data", get(api_service_data))
+        .route(
+            "/services/{id}/actions/{action_id}",
+            post(api_service_action),
+        )
+        .fallback(api_not_found);
+
+    Router::new()
+        .route("/healthz", get(healthz))
+        .route("/api", axum::routing::any(api_not_found))
+        .route("/api/", axum::routing::any(api_not_found))
+        .nest("/api", api)
+        .fallback_service(get(ui))
+        .layer(TraceLayer::new_for_http())
+        .with_state(state)
+}
+
+async fn ui(uri: Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    let file = UI.get_file(path).unwrap_or_else(|| {
+        UI.get_file("index.html")
+            .expect("build requires index.html")
+    });
+    let content_type = mime_guess::from_path(file.path()).first_or_octet_stream();
+    (
+        [(header::CONTENT_TYPE, content_type.as_ref())],
+        file.contents(),
+    )
+        .into_response()
+}
+
+async fn healthz() -> &'static str {
+    "ok\n"
+}
+
+async fn api_health() -> Json<HealthResponse> {
+    Json(HealthResponse {
+        status: "ok",
+        version: env!("CARGO_PKG_VERSION"),
+    })
+}
+
+async fn api_dock(State(state): State<Arc<DockState>>) -> Response {
+    Json(state.dock_view().await).into_response()
+}
+
+async fn api_refresh(State(state): State<Arc<DockState>>) -> Response {
+    Json(state.refresh_all().await).into_response()
+}
+
+async fn api_service_data(
+    State(state): State<Arc<DockState>>,
+    UrlPath(id): UrlPath<String>,
+) -> Response {
+    match state.service_data(&id).await {
+        Some(data) => Json(data).into_response(),
+        None => (StatusCode::NOT_FOUND, "service not found\n").into_response(),
+    }
+}
+
+async fn api_service_action(
+    State(state): State<Arc<DockState>>,
+    UrlPath((id, action_id)): UrlPath<(String, String)>,
+) -> Response {
+    match state.run_action(&id, &action_id).await {
+        Some(result) => Json(result).into_response(),
+        None => (StatusCode::NOT_FOUND, "service or action not found\n").into_response(),
+    }
+}
+
+async fn api_not_found() -> impl IntoResponse {
+    (StatusCode::NOT_FOUND, "API route not found\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+        routing::post as route_post,
+    };
+    use serde_json::{Value, json};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::net::TcpListener;
+    use tower::ServiceExt;
+
+    fn sample_state(yaml: &str) -> Arc<DockState> {
+        Arc::new(DockState::new(config::parse(yaml).expect("valid config")))
+    }
+
+    async fn get_uri(router: Router, uri: &str) -> Response {
+        router
+            .oneshot(
+                Request::builder()
+                    .uri(uri)
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response")
+    }
+
+    async fn start_mock_upstream(
+        action_hits: Arc<AtomicUsize>,
+    ) -> (u16, tokio::task::JoinHandle<()>) {
+        let mock = Router::new()
+            .route(
+                "/health",
+                get(|| async { Json(json!({"status": "ok", "version": "1.2.3"})) }),
+            )
+            .route(
+                "/stats",
+                get(|| async {
+                    Json(json!({
+                        "making": 1,
+                        "queued": 2,
+                        "ram_free": 32_212_254_720_u64
+                    }))
+                }),
+            )
+            .route(
+                "/free",
+                route_post(move || {
+                    let hits = action_hits.clone();
+                    async move {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        Json(json!({"freed": true}))
+                    }
+                }),
+            )
+            .route("/broken", get(|| async { StatusCode::SERVICE_UNAVAILABLE }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, mock).await;
+        });
+        (port, handle)
+    }
+
+    async fn json_body(response: Response) -> Value {
+        serde_json::from_slice(
+            &to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("bytes"),
+        )
+        .expect("json")
+    }
+
+    #[tokio::test]
+    async fn probes_live_endpoints_extracts_metrics_and_runs_actions() {
+        let action_hits = Arc::new(AtomicUsize::new(0));
+        let (port, server) = start_mock_upstream(action_hits.clone()).await;
+
+        let yaml = format!(
+            r"
+title: Test Dock
+groups:
+  - id: main
+    title: Main
+    services:
+      - id: svc-ok
+        name: Healthy Service
+        link: {{ port: {port} }}
+        health:
+          url: http://127.0.0.1:{port}/health
+          fields:
+            - label: Ver
+              pointer: /version
+        metrics:
+          - name: stats
+            url: http://127.0.0.1:{port}/stats
+            fields:
+              - label: 生成中
+                pointer: /making
+              - label: RAM空き
+                pointer: /ram_free
+                format: bytes_gb
+        actions:
+          - id: free
+            label: メモリ解放
+            method: POST
+            url: http://127.0.0.1:{port}/free
+      - id: svc-bad
+        name: Broken Service
+        link: {{ port: {port} }}
+        health:
+          url: http://127.0.0.1:{port}/broken
+      - id: svc-down
+        name: Down Service
+        link: {{ port: 9 }}
+        health:
+          url: http://127.0.0.1:1/nope
+"
+        );
+
+        let router = app(sample_state(&yaml));
+        let resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/refresh")
+                    .body(Body::empty())
+                    .expect("req"),
+            )
+            .await
+            .expect("resp");
+        assert_eq!(resp.status(), StatusCode::OK, "refresh succeeds");
+        let dock = json_body(resp).await;
+        assert_eq!(dock["summary"]["ok"], 1, "one ok service");
+        assert_eq!(dock["summary"]["degraded"], 1, "one degraded service");
+        assert_eq!(dock["summary"]["down"], 1, "one down service");
+        let fields = dock["groups"][0]["services"][0]["fields"]
+            .as_array()
+            .expect("fields");
+        assert_eq!(fields[0]["value"], "1.2.3", "health version field");
+        assert_eq!(fields[1]["value"], "1", "metric making field");
+        assert_eq!(fields[2]["value"], "30.0 GB", "metric bytes_gb field");
+
+        let data_resp = get_uri(router.clone(), "/api/services/svc-ok/data").await;
+        assert_eq!(data_resp.status(), StatusCode::OK, "service data ok");
+        let data = json_body(data_resp).await;
+        assert_eq!(
+            data["sources"].as_array().expect("sources").len(),
+            2,
+            "captures health and stats raw payloads"
+        );
+        assert_eq!(
+            data["sources"][1]["json"]["queued"], 2,
+            "raw JSON preserved for inspector"
+        );
+
+        let act_resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/services/svc-ok/actions/free")
+                    .body(Body::empty())
+                    .expect("req"),
+            )
+            .await
+            .expect("resp");
+        assert_eq!(act_resp.status(), StatusCode::OK, "action returns 200");
+        let act = json_body(act_resp).await;
+        assert_eq!(act["ok"], true, "action succeeded");
+        assert_eq!(action_hits.load(Ordering::SeqCst), 1, "mock received POST");
+
+        let missing = get_uri(router, "/api/services/unknown/data").await;
+        assert_eq!(
+            missing.status(),
+            StatusCode::NOT_FOUND,
+            "unknown service 404"
+        );
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn healthz_and_spa_and_api_fallback_behave_consistently() {
+        let state = sample_state(
+            "groups: [{id: g, title: G, services: [{id: a, name: A, link: {port: 80}}]}]",
+        );
+        let router = app(state);
+
+        let healthz = get_uri(router.clone(), "/healthz").await;
+        assert_eq!(healthz.status(), StatusCode::OK, "healthz ok");
+        assert_eq!(
+            to_bytes(healthz.into_body(), usize::MAX).await.expect("b"),
+            "ok\n",
+            "healthz body"
+        );
+
+        let api_h = get_uri(router.clone(), "/api/health").await;
+        assert_eq!(api_h.status(), StatusCode::OK, "api health ok");
+
+        for missing in ["/api", "/api/", "/api/nope"] {
+            let r = get_uri(router.clone(), missing).await;
+            assert_eq!(r.status(), StatusCode::NOT_FOUND, "{missing} is 404");
+        }
+
+        let spa = get_uri(router, "/services/a").await;
+        assert_eq!(spa.status(), StatusCode::OK, "client route serves SPA");
+        assert_eq!(
+            spa.headers().get("content-type").expect("ct"),
+            "text/html",
+            "html content type"
+        );
+    }
+}
