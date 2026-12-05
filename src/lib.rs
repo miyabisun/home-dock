@@ -1,4 +1,5 @@
 pub mod config;
+pub mod mcp;
 pub mod probe;
 
 use crate::probe::DockState;
@@ -38,6 +39,7 @@ pub fn app(state: Arc<DockState>) -> Router {
         .route("/api", axum::routing::any(api_not_found))
         .route("/api/", axum::routing::any(api_not_found))
         .nest("/api", api)
+        .merge(mcp::endpoint(Arc::clone(&state)))
         .fallback_service(get(ui))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
@@ -343,6 +345,228 @@ groups:
             spa.headers().get("content-type").expect("ct"),
             "text/html",
             "html content type"
+        );
+    }
+
+    async fn mcp_rpc(router: &Router, message: Value) -> Value {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/mcp")
+                    .header("host", "dock.example.local")
+                    .header("content-type", "application/json")
+                    .header("accept", "application/json, text/event-stream")
+                    .body(Body::from(message.to_string()))
+                    .expect("mcp request"),
+            )
+            .await
+            .expect("mcp response");
+        assert!(
+            response.status().is_success(),
+            "mcp status: {}",
+            response.status()
+        );
+        let bytes = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("mcp body");
+        let text = String::from_utf8(bytes.to_vec()).expect("utf8 mcp body");
+        text.lines()
+            .rev()
+            .find_map(|line| {
+                line.strip_prefix("data: ")
+                    .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+            })
+            .or_else(|| serde_json::from_str(&text).ok())
+            .expect("json-rpc payload")
+    }
+
+    async fn mcp_call(router: &Router, name: &str, arguments: Value) -> Value {
+        let reply = mcp_rpc(
+            router,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 9,
+                "method": "tools/call",
+                "params": { "name": name, "arguments": arguments }
+            }),
+        )
+        .await;
+        reply["result"].clone()
+    }
+
+    const MCP_SAMPLE_YAML: &str = r"
+title: Home Dock
+default_host: node-a
+servers:
+  - id: node-a
+    name: node-a
+    note: Primary host
+    addresses: [node-a, 192.0.2.10]
+  - id: worker-b
+    note: GPU worker
+    addresses: [worker-b]
+  - id: edge-vps
+    name: edge-vps (VPS)
+    addresses: [edge-vps]
+groups:
+  - id: studio-main
+    title: Studio
+    kind: studio
+    zone: main
+    services:
+      - id: video-desk
+        name: Video Desk
+        note: Video generator
+        mcp: /mcp
+        link: { host: worker-b, port: 5018 }
+  - id: daily
+    title: Daily
+    services:
+      - id: reader
+        name: Reader
+        server: edge-vps
+        link: { href: https://reader.example.com/ }
+  - id: system-monitor
+    title: System Monitor
+    kind: monitor
+    services:
+      - id: task-server
+        name: Task Server
+        note: Markdown task MCP server
+        mcp: /mcp
+        link: { port: 5005 }
+      - id: version-server
+        name: Version Server
+        note: Release hub
+        link: { port: 5007 }
+";
+
+    #[tokio::test]
+    async fn mcp_lists_servers_filters_apps_and_inspects_service() {
+        let router = app(sample_state(MCP_SAMPLE_YAML));
+
+        let init = mcp_rpc(
+            &router,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": { "name": "test", "version": "1" }
+                }
+            }),
+        )
+        .await;
+        assert!(
+            init["result"]["capabilities"]["tools"].is_object(),
+            "initialize advertises tools: {init}"
+        );
+        assert!(
+            init["result"]["instructions"]
+                .as_str()
+                .expect("instructions")
+                .contains("dock_servers"),
+            "instructions guide caller to dock_servers: {init}"
+        );
+
+        let listed = mcp_rpc(
+            &router,
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} }),
+        )
+        .await;
+        let mut tool_names: Vec<&str> = listed["result"]["tools"]
+            .as_array()
+            .expect("tools array")
+            .iter()
+            .map(|t| t["name"].as_str().expect("tool name"))
+            .collect();
+        tool_names.sort_unstable();
+        assert_eq!(
+            tool_names,
+            ["dock_servers", "dock_service"],
+            "advertises dock_servers and dock_service"
+        );
+
+        let all = mcp_call(&router, "dock_servers", json!({})).await;
+        let sc = &all["structuredContent"];
+        assert_eq!(sc["server_count"], 3, "three servers listed");
+        assert_eq!(sc["service_count"], 4, "four services listed");
+        assert_eq!(sc["servers"][0]["id"], "node-a", "node-a first");
+        assert_eq!(
+            sc["servers"][0]["addresses"],
+            json!(["node-a", "192.0.2.10"]),
+            "node-a addresses included"
+        );
+        assert_eq!(
+            sc["servers"][0]["services"][0]["mcp_url"], "http://node-a:5005/mcp",
+            "task-server mcp url resolved"
+        );
+
+        let by_query = mcp_call(&router, "dock_servers", json!({ "query": "task-server" })).await;
+        let qsc = &by_query["structuredContent"];
+        assert_eq!(qsc["server_count"], 1, "only matching server returned");
+        assert_eq!(qsc["service_count"], 1, "only task-server matched");
+        assert_eq!(qsc["servers"][0]["services"][0]["id"], "task-server");
+
+        let by_ip = mcp_call(&router, "dock_servers", json!({ "server": "192.0.2.10" })).await;
+        assert_eq!(
+            by_ip["structuredContent"]["servers"][0]["id"], "node-a",
+            "server filter matches by address"
+        );
+        assert_eq!(
+            by_ip["structuredContent"]["service_count"], 2,
+            "node-a has task-server and version-server"
+        );
+
+        let mcp_only = mcp_call(&router, "dock_servers", json!({ "mcp_only": true })).await;
+        let msc = &mcp_only["structuredContent"];
+        assert_eq!(msc["server_count"], 2, "node-a and worker-b have mcp");
+        assert_eq!(msc["service_count"], 2, "task-server and video-desk");
+
+        let detail = mcp_call(&router, "dock_service", json!({ "id": "task-server" })).await;
+        let dsc = &detail["structuredContent"];
+        assert_eq!(dsc["server"], "node-a", "detail server id");
+        assert_eq!(
+            dsc["server_addresses"],
+            json!(["node-a", "192.0.2.10"]),
+            "detail server addresses"
+        );
+        assert_eq!(dsc["mcp_url"], "http://node-a:5005/mcp", "detail mcp_url");
+
+        let missing = mcp_call(&router, "dock_service", json!({ "id": "nope" })).await;
+        assert_eq!(missing["isError"], true, "missing service returns isError");
+        assert_eq!(
+            missing["structuredContent"]["code"], "not_found",
+            "missing service error code"
+        );
+    }
+
+    #[tokio::test]
+    async fn mcp_synthesizes_servers_for_legacy_yaml_without_servers_section() {
+        let yaml = r"
+groups:
+  - id: core
+    title: Core
+    services:
+      - id: local-app
+        name: Local App
+        link: { port: 5000 }
+      - id: remote-app
+        name: Remote App
+        link: { host: worker-b, port: 5018 }
+";
+        let router = app(sample_state(yaml));
+        let all = mcp_call(&router, "dock_servers", json!({})).await;
+        let sc = &all["structuredContent"];
+        assert_eq!(sc["server_count"], 2, "synthesized local and worker-b");
+        assert_eq!(sc["servers"][0]["id"], "local", "default server is local");
+        assert_eq!(
+            sc["servers"][1]["id"], "worker-b",
+            "remote host synthesized"
         );
     }
 }

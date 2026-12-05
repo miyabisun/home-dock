@@ -1,6 +1,6 @@
 //! Background health probing, metric extraction, raw payload capture, and whitelisted actions.
 use crate::config::{
-    ActionMethod, Config, ExtractedField, GroupKind, Link, Service, Tone, extract_field,
+    ActionMethod, Config, ExtractedField, GroupKind, Link, ServerSpec, Service, Tone, extract_field,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -37,6 +37,10 @@ pub struct ServiceView {
     pub id: String,
     pub name: String,
     pub note: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -87,6 +91,10 @@ pub struct Summary {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DockView {
     pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_host: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub servers: Vec<ServerSpec>,
     pub checked_at_unix: u64,
     pub summary: Summary,
     pub groups: Vec<GroupView>,
@@ -168,6 +176,8 @@ fn initial_service_view(service: &Service) -> ServiceView {
         id: service.id.clone(),
         name: service.name.clone(),
         note: service.note.clone(),
+        server: service.server.clone(),
+        mcp: service.mcp.clone(),
         icon: service.icon.clone(),
         icon_url: service.icon_url.clone(),
         pinned: service.pinned,
@@ -366,6 +376,8 @@ async fn probe_one(client: &reqwest::Client, service: &Service) -> ProbeEntry {
         id: service.id.clone(),
         name: service.name.clone(),
         note: service.note.clone(),
+        server: service.server.clone(),
+        mcp: service.mcp.clone(),
         icon: service.icon.clone(),
         icon_url: service.icon_url.clone(),
         pinned: service.pinned,
@@ -405,6 +417,11 @@ impl DockState {
             http,
             snapshot: RwLock::new(Snapshot::default()),
         }
+    }
+
+    #[must_use]
+    pub fn config(&self) -> &Config {
+        &self.config
     }
 
     #[must_use]
@@ -476,6 +493,8 @@ impl DockState {
         let summary = summarize(&groups);
         DockView {
             title: self.config.title.clone(),
+            default_host: self.config.default_host.clone(),
+            servers: self.config.servers.clone(),
             checked_at_unix: guard.checked_at_unix,
             summary,
             groups,
@@ -560,6 +579,8 @@ mod tests {
             id: id.into(),
             name: id.into(),
             note: String::new(),
+            server: None,
+            mcp: None,
             icon: None,
             icon_url: None,
             pinned: false,

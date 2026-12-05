@@ -9,11 +9,37 @@ pub const MIN_POLL_SECONDS: u64 = 5;
 pub const DEFAULT_TIMEOUT_MS: u64 = 2500;
 pub const MIN_TIMEOUT_MS: u64 = 200;
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ServerSpec {
+    pub id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub addresses: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ResolvedEndpoints {
+    pub server: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub https_port: Option<u16>,
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub https_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_url: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub title: String,
     pub poll_seconds: u64,
     pub timeout_ms: u64,
+    pub default_host: Option<String>,
+    pub servers: Vec<ServerSpec>,
     pub groups: Vec<Group>,
 }
 
@@ -25,6 +51,152 @@ impl Config {
             .flat_map(|group| &group.services)
             .find(|service| service.id == id)
     }
+
+    #[must_use]
+    pub fn server_spec(&self, id: &str) -> Option<&ServerSpec> {
+        self.servers.iter().find(|server| server.id == id)
+    }
+
+    #[must_use]
+    pub fn server_addresses(&self, server_id: &str) -> Vec<String> {
+        self.server_spec(server_id)
+            .filter(|server| !server.addresses.is_empty())
+            .map_or_else(|| vec![server_id.to_owned()], |s| s.addresses.clone())
+    }
+
+    fn match_declared_server(&self, host: &str) -> Option<&str> {
+        self.servers
+            .iter()
+            .find(|server| {
+                server.id.eq_ignore_ascii_case(host)
+                    || server
+                        .addresses
+                        .iter()
+                        .any(|addr| addr.eq_ignore_ascii_case(host))
+            })
+            .map(|server| server.id.as_str())
+    }
+
+    #[must_use]
+    pub fn resolved_server_id(&self, service: &Service) -> String {
+        if let Some(server) = &service.server {
+            return server.clone();
+        }
+        if let Some(host) = &service.link.host {
+            return self.match_declared_server(host).unwrap_or(host).to_owned();
+        }
+        if let Some(href) = &service.link.href
+            && let Some(parsed) = parse_http_url(href)
+        {
+            return self
+                .match_declared_server(parsed.host)
+                .unwrap_or(parsed.host)
+                .to_owned();
+        }
+        self.default_host
+            .clone()
+            .unwrap_or_else(|| "local".to_owned())
+    }
+
+    #[must_use]
+    pub fn resolve_endpoints(&self, service: &Service) -> ResolvedEndpoints {
+        let server = self.resolved_server_id(service);
+        if let Some(href) = &service.link.href {
+            let parsed = parse_http_url(href);
+            let port = parsed.as_ref().and_then(|u| u.port);
+            let mcp_url = service.mcp.as_deref().map(|mcp| {
+                if mcp.starts_with("http://") || mcp.starts_with("https://") {
+                    mcp.to_owned()
+                } else if let Some(u) = &parsed {
+                    format!("{}{mcp}", u.origin)
+                } else {
+                    format!("{}{mcp}", href.trim_end_matches('/'))
+                }
+            });
+            return ResolvedEndpoints {
+                server,
+                port,
+                https_port: None,
+                url: href.clone(),
+                https_url: None,
+                mcp_url,
+            };
+        }
+
+        let addresses = self.server_addresses(&server);
+        let host = service
+            .link
+            .host
+            .as_deref()
+            .or_else(|| addresses.first().map(String::as_str))
+            .unwrap_or(&server);
+        let port = service.link.port;
+        let https_port = service.link.https_port;
+        let http_origin = format_origin("http", host, port.unwrap_or(80), 80);
+        let url = format!("{http_origin}/");
+        let https_url = https_port.map(|p| format!("{}/", format_origin("https", host, p, 443)));
+        let mcp_url = service.mcp.as_deref().map(|mcp| {
+            if mcp.starts_with("http://") || mcp.starts_with("https://") {
+                mcp.to_owned()
+            } else {
+                format!("{http_origin}{mcp}")
+            }
+        });
+        ResolvedEndpoints {
+            server,
+            port,
+            https_port,
+            url,
+            https_url,
+            mcp_url,
+        }
+    }
+}
+
+struct ParsedHttpUrl<'a> {
+    origin: String,
+    host: &'a str,
+    port: Option<u16>,
+}
+
+fn format_origin(scheme: &str, host: &str, port: u16, default_port: u16) -> String {
+    if port == default_port {
+        format!("{scheme}://{host}")
+    } else {
+        format!("{scheme}://{host}:{port}")
+    }
+}
+
+fn parse_http_url(url: &str) -> Option<ParsedHttpUrl<'_>> {
+    let (scheme, rest) = if let Some(tail) = url.strip_prefix("https://") {
+        ("https", tail)
+    } else if let Some(tail) = url.strip_prefix("http://") {
+        ("http", tail)
+    } else {
+        return None;
+    };
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, hp)| hp);
+    if host_port.is_empty() {
+        return None;
+    }
+    let (host, port) = if let Some(bracketed) = host_port.strip_prefix('[') {
+        let end = bracketed.find(']')?;
+        let host = &bracketed[..end];
+        let after = &bracketed[end + 1..];
+        let port = after.strip_prefix(':').and_then(|p| p.parse::<u16>().ok());
+        (host, port)
+    } else if let Some((h, p)) = host_port.rsplit_once(':') {
+        (h, p.parse::<u16>().ok())
+    } else {
+        (host_port, None)
+    };
+    Some(ParsedHttpUrl {
+        origin: format!("{scheme}://{host_port}"),
+        host,
+        port,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
@@ -64,6 +236,8 @@ pub struct Service {
     pub id: String,
     pub name: String,
     pub note: String,
+    pub server: Option<String>,
+    pub mcp: Option<String>,
     pub icon: Option<String>,
     pub icon_url: Option<String>,
     pub pinned: bool,
@@ -148,7 +322,21 @@ struct RawConfig {
     title: Option<String>,
     poll_seconds: Option<u64>,
     timeout_ms: Option<u64>,
+    default_host: Option<String>,
+    #[serde(default)]
+    servers: Vec<RawServer>,
     groups: Vec<RawGroup>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawServer {
+    id: String,
+    name: Option<String>,
+    #[serde(default)]
+    note: String,
+    #[serde(default)]
+    addresses: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -172,6 +360,8 @@ struct RawService {
     name: String,
     #[serde(default)]
     note: String,
+    server: Option<String>,
+    mcp: Option<String>,
     icon: Option<String>,
     icon_url: Option<String>,
     #[serde(default)]
@@ -248,11 +438,47 @@ fn validate_http_url(url: &str, what: &str) -> Result<(), String> {
     }
 }
 
-fn validate_icon_url(url: &str, what: &str) -> Result<(), String> {
+fn validate_path_or_http_url(url: &str, what: &str) -> Result<(), String> {
     if url.starts_with('/') && url.len() > 1 && !url.chars().any(char::is_whitespace) {
         return Ok(());
     }
     validate_http_url(url, what)
+}
+
+fn validate_host_token(host: &str, what: &str) -> Result<(), String> {
+    if host.is_empty() || host.chars().any(char::is_whitespace) {
+        return Err(format!("{what}: {host:?} is invalid"));
+    }
+    Ok(())
+}
+
+fn parse_servers(raw: Vec<RawServer>) -> Result<Vec<ServerSpec>, String> {
+    let mut ids = HashSet::new();
+    let mut servers = Vec::with_capacity(raw.len());
+    for (si, rs) in raw.into_iter().enumerate() {
+        let ctx = format!("servers[{si}]");
+        validate_id(&rs.id, &ctx)?;
+        if !ids.insert(rs.id.clone()) {
+            return Err(format!("server {:?} is listed twice", rs.id));
+        }
+        let mut addresses = Vec::with_capacity(rs.addresses.len());
+        for (ai, addr) in rs.addresses.into_iter().enumerate() {
+            validate_host_token(&addr, &format!("{ctx}.addresses[{ai}]"))?;
+            addresses.push(addr);
+        }
+        let name = rs
+            .name
+            .map(|n| n.trim().to_owned())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| rs.id.clone());
+        servers.push(ServerSpec {
+            id: rs.id,
+            name,
+            note: rs.note,
+            addresses,
+        });
+    }
+    Ok(servers)
 }
 
 fn normalize_badge(badge: Option<String>) -> Option<String> {
@@ -311,8 +537,14 @@ fn parse_service(
     if rs.name.trim().is_empty() {
         return Err(format!("{ctx}: name must not be empty"));
     }
+    if let Some(server) = &rs.server {
+        validate_id(server, &format!("{ctx}.server"))?;
+    }
+    if let Some(mcp) = &rs.mcp {
+        validate_path_or_http_url(mcp, &format!("{ctx}.mcp"))?;
+    }
     if let Some(icon_url) = &rs.icon_url {
-        validate_icon_url(icon_url, &format!("{ctx}.icon_url"))?;
+        validate_path_or_http_url(icon_url, &format!("{ctx}.icon_url"))?;
     }
     validate_link(&rs.link, &ctx)?;
     let health = match rs.health {
@@ -362,6 +594,8 @@ fn parse_service(
         id: rs.id,
         name: rs.name,
         note: rs.note,
+        server: rs.server,
+        mcp: rs.mcp,
         icon: rs.icon,
         icon_url: rs.icon_url,
         pinned: rs.pinned,
@@ -391,6 +625,10 @@ pub fn parse(yaml: &str) -> Result<Config, String> {
         .timeout_ms
         .unwrap_or(DEFAULT_TIMEOUT_MS)
         .max(MIN_TIMEOUT_MS);
+    if let Some(default_host) = &raw.default_host {
+        validate_host_token(default_host, "default_host")?;
+    }
+    let servers = parse_servers(raw.servers)?;
     let mut group_ids = HashSet::new();
     let mut service_ids = HashSet::new();
     let mut groups = Vec::with_capacity(raw.groups.len());
@@ -429,6 +667,8 @@ pub fn parse(yaml: &str) -> Result<Config, String> {
             .unwrap_or_else(|| DEFAULT_TITLE.to_owned()),
         poll_seconds,
         timeout_ms,
+        default_host: raw.default_host,
+        servers,
         groups,
     })
 }
@@ -686,5 +926,150 @@ groups:
             None,
             "missing pointer returns None"
         );
+    }
+
+    const SERVERS_SAMPLE: &str = r"
+title: Home Dock
+default_host: node-a
+servers:
+  - id: node-a
+    name: node-a
+    note: Primary host
+    addresses:
+      - node-a
+      - 192.0.2.10
+  - id: worker-b
+    note: GPU worker host
+    addresses:
+      - worker-b
+  - id: llm-box
+    addresses:
+      - llm-box
+      - 192.0.2.20
+  - id: edge-vps
+    name: edge-vps (VPS)
+    addresses:
+      - edge-vps
+groups:
+  - id: core
+    title: Core
+    services:
+      - id: task-server
+        name: Task Server
+        mcp: /mcp
+        link: { port: 5005 }
+      - id: agent-talk
+        name: Agent Talk
+        link: { host: worker-b, port: 5002, https_port: 8443 }
+      - id: llama
+        name: Llama
+        link: { href: http://192.0.2.20:8000/ }
+      - id: board
+        name: Board
+        server: node-a
+        link: { href: https://board.example.com/ }
+      - id: router
+        name: Router
+        server: worker-b
+        mcp: /mcp
+        link: { href: http://worker-b:8187/api/router/status }
+      - id: custom-mcp
+        name: Custom MCP
+        mcp: https://mcp.example.com/v1
+        link: { port: 80 }
+";
+
+    #[test]
+    fn parses_servers_default_host_and_resolves_service_endpoints() {
+        let cfg = parse(SERVERS_SAMPLE).expect("valid config with servers and mcp");
+        assert_eq!(cfg.default_host.as_deref(), Some("node-a"), "default_host");
+        assert_eq!(cfg.servers.len(), 4, "four declared servers");
+        assert_eq!(
+            cfg.servers[1].name, "worker-b",
+            "server name defaults to id"
+        );
+
+        let task = cfg.resolve_endpoints(cfg.service("task-server").expect("task-server"));
+        assert_eq!(task.server, "node-a", "falls back to default_host");
+        assert_eq!(task.port, Some(5005), "port preserved");
+        assert_eq!(task.url, "http://node-a:5005/", "url resolved");
+        assert_eq!(
+            task.mcp_url.as_deref(),
+            Some("http://node-a:5005/mcp"),
+            "relative mcp path resolved"
+        );
+
+        let agent_talk = cfg.resolve_endpoints(cfg.service("agent-talk").expect("agent-talk"));
+        assert_eq!(agent_talk.server, "worker-b", "uses link.host");
+        assert_eq!(agent_talk.url, "http://worker-b:5002/", "http url");
+        assert_eq!(
+            agent_talk.https_url.as_deref(),
+            Some("https://worker-b:8443/"),
+            "https url"
+        );
+        assert_eq!(agent_talk.mcp_url, None, "no mcp endpoint");
+
+        let llama = cfg.resolve_endpoints(cfg.service("llama").expect("llama"));
+        assert_eq!(
+            llama.server, "llm-box",
+            "href IP matches declared server address"
+        );
+        assert_eq!(llama.port, Some(8000), "port extracted from href");
+        assert_eq!(llama.url, "http://192.0.2.20:8000/", "href preserved");
+
+        let board = cfg.resolve_endpoints(cfg.service("board").expect("board"));
+        assert_eq!(
+            board.server, "node-a",
+            "explicit server overrides href host"
+        );
+        assert_eq!(board.port, None, "no explicit port in https href");
+
+        let router = cfg.resolve_endpoints(cfg.service("router").expect("router"));
+        assert_eq!(
+            router.mcp_url.as_deref(),
+            Some("http://worker-b:8187/mcp"),
+            "relative mcp resolves against href origin"
+        );
+
+        let custom = cfg.resolve_endpoints(cfg.service("custom-mcp").expect("custom-mcp"));
+        assert_eq!(custom.url, "http://node-a/", "default port 80 omitted");
+        assert_eq!(
+            custom.mcp_url.as_deref(),
+            Some("https://mcp.example.com/v1"),
+            "absolute mcp url preserved"
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_servers_default_host_and_mcp_values() {
+        for (yaml, needle) in [
+            (
+                "default_host: \"bad host\"\ngroups: [{id: g, title: G, services: [{id: a, name: A, link: {port: 80}}]}]",
+                "default_host",
+            ),
+            (
+                "servers: [{id: Bad Id}]\ngroups: [{id: g, title: G, services: [{id: a, name: A, link: {port: 80}}]}]",
+                "Bad Id",
+            ),
+            (
+                "servers: [{id: s1}, {id: s1}]\ngroups: [{id: g, title: G, services: [{id: a, name: A, link: {port: 80}}]}]",
+                "listed twice",
+            ),
+            (
+                "servers: [{id: s1, addresses: [\"bad addr\"]}]\ngroups: [{id: g, title: G, services: [{id: a, name: A, link: {port: 80}}]}]",
+                "addresses",
+            ),
+            (
+                "groups: [{id: g, title: G, services: [{id: a, name: A, server: \"Bad Server\", link: {port: 80}}]}]",
+                "server",
+            ),
+            (
+                "groups: [{id: g, title: G, services: [{id: a, name: A, mcp: \"mcp\", link: {port: 80}}]}]",
+                "mcp",
+            ),
+        ] {
+            let err = parse(yaml).expect_err(yaml);
+            assert!(err.contains(needle), "{yaml} => {err}");
+        }
     }
 }

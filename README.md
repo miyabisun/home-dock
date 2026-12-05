@@ -5,6 +5,7 @@ A small, declarative portal and live health/data dashboard for self-hosted servi
 - **One YAML file**: declare service groups, links, health probes, JSON metric extractors (RFC 6901 JSON Pointer), and whitelisted HTTP actions without modifying code.
 - **Network-aware links**: links follow the hostname and protocol the visitor used (LAN IP, `.local` mDNS, or Tailscale MagicDNS).
 - **Live health & data inspection**: polls configured endpoints in the background, surfaces key metrics on each card, and displays raw JSON responses and actions on the detail page.
+- **MCP server catalog (`/mcp`)**: exposes a stateless Streamable HTTP MCP endpoint so AI agents and tools can query which servers run which applications, along with host addresses, ports, HTTP/HTTPS/MCP URLs, and live health status.
 - **Single binary / container**: embeds the compiled Svelte 5 frontend into a Rust + axum server with no Node.js runtime in production.
 
 ## Quick start
@@ -21,6 +22,14 @@ Create a `dock.yaml`:
 title: Home Dock
 poll_seconds: 15
 timeout_ms: 2500
+default_host: home-node
+servers:
+  - id: home-node
+    name: home-node
+    note: Primary home server
+    addresses:
+      - home-node
+      - 192.0.2.10
 groups:
   - id: main
     title: Main
@@ -29,6 +38,7 @@ groups:
         name: Example API
         note: Service description
         icon: server
+        mcp: /mcp
         link:
           port: 8080
         health:
@@ -66,6 +76,7 @@ To place `home-dock` behind a reverse proxy (such as nginx) without exposing an 
 | `POST /api/refresh` | Trigger an immediate probe cycle and return the updated dock |
 | `GET /api/services/{id}/data` | Raw captured JSON/text payloads for one service |
 | `POST /api/services/{id}/actions/{action_id}` | Execute a whitelisted action from `dock.yaml` and re-probe |
+| `POST /mcp` | Streamable HTTP MCP server (`dock_servers`, `dock_service`) |
 
 ## Verification
 
