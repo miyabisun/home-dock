@@ -1,5 +1,7 @@
 //! Background health probing, metric extraction, raw payload capture, and whitelisted actions.
-use crate::config::{ActionMethod, Config, ExtractedField, Link, Service, extract_field};
+use crate::config::{
+    ActionMethod, Config, ExtractedField, GroupKind, Link, Service, Tone, extract_field,
+};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -37,6 +39,13 @@ pub struct ServiceView {
     pub note: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<String>,
+    pub pinned: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Tone>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
     pub link: Link,
     pub status: HealthStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -54,6 +63,15 @@ pub struct ServiceView {
 pub struct GroupView {
     pub id: String,
     pub title: String,
+    pub kind: GroupKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tab: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Tone>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
     pub services: Vec<ServiceView>,
 }
 
@@ -151,6 +169,10 @@ fn initial_service_view(service: &Service) -> ServiceView {
         name: service.name.clone(),
         note: service.note.clone(),
         icon: service.icon.clone(),
+        icon_url: service.icon_url.clone(),
+        pinned: service.pinned,
+        tone: service.tone,
+        badge: service.badge.clone(),
         link: service.link.clone(),
         status: if monitored {
             HealthStatus::Pending
@@ -345,6 +367,10 @@ async fn probe_one(client: &reqwest::Client, service: &Service) -> ProbeEntry {
         name: service.name.clone(),
         note: service.note.clone(),
         icon: service.icon.clone(),
+        icon_url: service.icon_url.clone(),
+        pinned: service.pinned,
+        tone: service.tone,
+        badge: service.badge.clone(),
         link: service.link.clone(),
         status,
         http_status,
@@ -430,6 +456,11 @@ impl DockState {
             .map(|group| GroupView {
                 id: group.id.clone(),
                 title: group.title.clone(),
+                kind: group.kind,
+                tab: group.tab.clone(),
+                zone: group.zone.clone(),
+                tone: group.tone,
+                badge: group.badge.clone(),
                 services: group
                     .services
                     .iter()
@@ -530,6 +561,10 @@ mod tests {
             name: id.into(),
             note: String::new(),
             icon: None,
+            icon_url: None,
+            pinned: false,
+            tone: None,
+            badge: None,
             link: Link {
                 href: None,
                 host: None,
@@ -547,6 +582,11 @@ mod tests {
         let groups = vec![GroupView {
             id: "g".into(),
             title: "G".into(),
+            kind: GroupKind::Apps,
+            tab: None,
+            zone: None,
+            tone: None,
+            badge: None,
             services: vec![
                 mk("a", HealthStatus::Ok),
                 mk("b", HealthStatus::Ok),

@@ -33,6 +33,10 @@ const TESTS: &[Test] = &[
         "detail view renders metrics and raw json without page overflow",
         detail_renders_data_without_overflow
     ),
+    test!(
+        "structured mobile home fits one screen and separates zones and monitor tab",
+        structured_home_fits_mobile_and_separates_zones_and_monitor
+    ),
 ];
 
 const PAGE_JS: &str = include_str!("support/page.js");
@@ -123,9 +127,9 @@ async fn dock_flows_across_viewports_and_themes(page: Arc<Page>, server: Arc<Ser
                 "{look}: too few cards visible above the fold: {metrics}"
             );
             let expected_bg = if theme == "dark" {
-                "rgb(25, 25, 25)"
+                "rgb(17, 20, 22)"
             } else {
-                "rgb(250, 246, 239)"
+                "rgb(247, 246, 242)"
             };
             assert_eq!(
                 metrics["bg"], expected_bg,
@@ -184,11 +188,10 @@ async fn long_name_and_keyboard(page: Arc<Page>, server: Arc<Server>) {
         .await;
     assert_eq!(width, 320, "long name widened page to {width}");
     page.js(
-        "document.querySelector('input[type=search]').focus();",
+        "document.querySelector('button[aria-label=\"メニュー\"]').focus();",
         Value::Null,
     )
     .await;
-    page.key("Tab").await;
     page.key("Tab").await;
     let focused = page
         .js(
@@ -241,6 +244,156 @@ async fn detail_renders_data_without_overflow(page: Arc<Page>, server: Arc<Serve
         .js("return document.documentElement.scrollWidth;", Value::Null)
         .await;
     assert_eq!(width, 375, "detail view overflowed 375px viewport: {width}");
+}
+
+fn structured_sample_dock() -> Value {
+    let pin = |id: &str, name: &str, note: &str, icon: &str, tone: &str, port: u16| {
+        json!({
+            "id": id,
+            "name": name,
+            "note": note,
+            "icon": icon,
+            "pinned": true,
+            "tone": tone,
+            "link": {"port": port},
+            "status": "ok",
+            "latency_ms": 5,
+            "fields": [],
+            "actions": [],
+            "has_data": false
+        })
+    };
+    json!({
+        "title": "Home Dock",
+        "checked_at_unix": 1_764_400_000,
+        "summary": { "total": 17, "monitored": 15, "ok": 14, "degraded": 0, "down": 1 },
+        "groups": [
+            {
+                "id": "studio-main",
+                "title": "通常スタジオ",
+                "kind": "studio",
+                "zone": "main",
+                "tone": "teal",
+                "badge": "MAIN",
+                "services": [
+                    {"id": "image-desk", "name": "Image", "note": "画像生成", "icon": "image", "link": {"host": "agent-hub", "port": 5020}, "status": "ok", "fields": [{"label": "待機", "value": "0"}], "actions": [], "has_data": true},
+                    {"id": "video-desk", "name": "Video", "note": "動画生成", "icon": "film", "link": {"host": "agent-hub", "port": 5018}, "status": "ok", "fields": [{"label": "生成中", "value": "1"}], "actions": [], "has_data": true},
+                    {"id": "voice-desk", "name": "Voice", "note": "音声合成", "icon": "mic", "link": {"host": "agent-hub", "port": 5022}, "status": "ok", "fields": [], "actions": [], "has_data": true}
+                ]
+            },
+            {
+                "id": "studio-alt",
+                "title": "2nd スタジオ",
+                "kind": "studio",
+                "zone": "alt",
+                "tone": "rose",
+                "badge": "2nd",
+                "services": [
+                    {"id": "image-alt", "name": "Image 2", "note": "待機 0", "icon": "image", "link": {"host": "agent-hub", "port": 5021}, "status": "ok", "fields": [{"label": "待機", "value": "0"}], "actions": [], "has_data": true},
+                    {"id": "video-alt", "name": "Video 2", "note": "待機 0", "icon": "film", "link": {"host": "agent-hub", "port": 5019}, "status": "ok", "fields": [{"label": "待機", "value": "0"}], "actions": [], "has_data": true},
+                    {"id": "voice-alt", "name": "Voice 2", "note": "準備 OK", "icon": "mic", "link": {"host": "agent-hub", "port": 5023}, "status": "ok", "fields": [], "actions": [], "has_data": true}
+                ]
+            },
+            {
+                "id": "life",
+                "title": "暮らし",
+                "kind": "apps",
+                "tab": "life",
+                "services": [
+                    pin("novel", "Novel", "小説リーダー", "book", "blue", 5001),
+                    pin("youtube", "YouTube", "購読フィード", "play", "rose", 5002),
+                    pin("news", "News", "新着まとめ", "globe", "amber", 5003),
+                    pin("5ch", "5ch", "スレッド", "message-square", "slate", 5004),
+                    pin("agent-talk", "Agent Talk", "エージェント", "terminal", "teal", 5005),
+                    pin("depot", "Depot", "成果物一覧", "box", "teal", 5015),
+                    pin("home-link", "Home Link", "家電操作", "sliders", "blue", 5007),
+                    pin("todo", "ToDo", "タスク", "check-square", "amber", 5009)
+                ]
+            },
+            {
+                "id": "monitor",
+                "title": "GPU・推論インフラ",
+                "kind": "monitor",
+                "tab": "monitor",
+                "services": [
+                    {"id": "comfy-router", "name": "Comfy Router", "note": "GPU ルーター", "icon": "cpu", "link": {"host": "agent-hub", "port": 8187}, "status": "ok", "latency_ms": 12, "fields": [{"label": "RAM空き", "value": "28.4 GB"}], "actions": [{"id": "free-all", "label": "全 GPU 解放"}], "has_data": true},
+                    {"id": "comfy-5060", "name": "ComfyUI (5060 Ti)", "note": "GPU 0", "icon": "sparkles", "link": {"host": "agent-hub", "port": 8188}, "status": "down", "error": "接続できません", "fields": [], "actions": [{"id": "free", "label": "メモリ解放"}], "has_data": true}
+                ]
+            }
+        ]
+    })
+}
+
+async fn structured_home_fits_mobile_and_separates_zones_and_monitor(
+    page: Arc<Page>,
+    server: Arc<Server>,
+) {
+    lay_dock(&page, structured_sample_dock()).await;
+    for (width, height) in [(390, 844), (375, 812), (768, 1024), (1280, 720)] {
+        for theme in ["dark", "light"] {
+            let look = format!("{width}x{height} {theme}");
+            page.look(theme, width, height).await;
+            page.open(&server.url("/")).await;
+            page.until(
+                &format!("{look}: structured home loaded"),
+                "return document.querySelectorAll('.studio-box').length === 2 && document.querySelectorAll('.pin-tile').length === 8;",
+                Value::Null,
+            )
+            .await;
+            let metrics = page
+                .js(
+                    "return { \
+                       scrollWidth: document.documentElement.scrollWidth, \
+                       scrollHeight: document.documentElement.scrollHeight, \
+                       monitorCards: document.querySelectorAll('.monitor-card').length \
+                     };",
+                    Value::Null,
+                )
+                .await;
+            assert_eq!(
+                metrics["scrollWidth"], width,
+                "{look}: horizontal overflow: {metrics}"
+            );
+            assert_eq!(
+                metrics["monitorCards"], 0,
+                "{look}: monitor cards must not appear on home tab"
+            );
+            if width == 390 && height == 844 {
+                assert!(
+                    metrics["scrollHeight"].as_u64().unwrap() <= 844,
+                    "{look}: home tab exceeded 1 screen height: {metrics}"
+                );
+            }
+        }
+    }
+
+    page.look("dark", 390, 844).await;
+    page.open(&server.url("/")).await;
+    page.until(
+        "two studios visible",
+        "return document.querySelectorAll('.studio-box').length === 2;",
+        Value::Null,
+    )
+    .await;
+    page.js("document.querySelector('.seg-main').click();", Value::Null)
+        .await;
+    page.until(
+        "main zone only",
+        "return document.querySelectorAll('.studio-box').length === 1 && document.querySelector('.studio-box').dataset.zone === 'main';",
+        Value::Null,
+    )
+    .await;
+    page.js(
+        "[...document.querySelectorAll('.bottom-tab')].find((b) => b.textContent.includes('監視')).click();",
+        Value::Null,
+    )
+    .await;
+    page.until(
+        "monitor tab renders cards",
+        "return document.querySelectorAll('.monitor-card').length === 2;",
+        Value::Null,
+    )
+    .await;
 }
 
 fn chosen(args: &[String]) -> impl Fn(&str) -> bool {

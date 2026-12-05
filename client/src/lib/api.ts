@@ -3,6 +3,10 @@ import type { ServiceLink } from "./links";
 export type HealthStatus =
   "ok" | "degraded" | "down" | "unmonitored" | "pending";
 
+export type GroupKind = "apps" | "studio" | "monitor";
+
+export type Tone = "default" | "teal" | "rose" | "amber" | "blue" | "slate";
+
 export interface ExtractedField {
   label: string;
   value: string;
@@ -18,6 +22,10 @@ export interface ServiceView {
   name: string;
   note: string;
   icon?: string;
+  icon_url?: string;
+  pinned?: boolean;
+  tone?: Tone;
+  badge?: string;
   link: ServiceLink;
   status: HealthStatus;
   http_status?: number;
@@ -31,6 +39,11 @@ export interface ServiceView {
 export interface GroupView {
   id: string;
   title: string;
+  kind?: GroupKind;
+  tab?: string;
+  zone?: string;
+  tone?: Tone;
+  badge?: string;
   services: ServiceView[];
 }
 

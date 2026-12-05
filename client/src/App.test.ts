@@ -1,4 +1,10 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/svelte";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App.svelte";
 
@@ -6,10 +12,11 @@ describe("App", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    window.localStorage.clear();
     window.history.replaceState(null, "", "/");
   });
 
-  it("renders the header and dock list on the root route", async () => {
+  it("renders the header summary pill, search toggle, and dock list", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -46,5 +53,12 @@ describe("App", () => {
       expect(screen.getByText("ToDo")).toBeTruthy();
     });
     expect(screen.getByRole("link", { name: "Home Dock" })).toBeTruthy();
+    expect(screen.getByText("1/1 稼働")).toBeTruthy();
+    expect(screen.queryByLabelText("サービス名で検索")).toBeNull();
+
+    await fireEvent.click(
+      screen.getByRole("button", { name: "サービスを検索" }),
+    );
+    expect(screen.getByLabelText("サービス名で検索")).toBeTruthy();
   });
 });

@@ -27,10 +27,35 @@ impl Config {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupKind {
+    #[default]
+    Apps,
+    Studio,
+    Monitor,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    Default,
+    Teal,
+    Rose,
+    Amber,
+    Blue,
+    Slate,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
     pub id: String,
     pub title: String,
+    pub kind: GroupKind,
+    pub tab: Option<String>,
+    pub zone: Option<String>,
+    pub tone: Option<Tone>,
+    pub badge: Option<String>,
     pub services: Vec<Service>,
 }
 
@@ -40,6 +65,10 @@ pub struct Service {
     pub name: String,
     pub note: String,
     pub icon: Option<String>,
+    pub icon_url: Option<String>,
+    pub pinned: bool,
+    pub tone: Option<Tone>,
+    pub badge: Option<String>,
     pub link: Link,
     pub health: Option<HealthCheck>,
     pub metrics: Vec<MetricSource>,
@@ -127,6 +156,12 @@ struct RawConfig {
 struct RawGroup {
     id: String,
     title: String,
+    #[serde(default)]
+    kind: GroupKind,
+    tab: Option<String>,
+    zone: Option<String>,
+    tone: Option<Tone>,
+    badge: Option<String>,
     services: Vec<RawService>,
 }
 
@@ -138,6 +173,11 @@ struct RawService {
     #[serde(default)]
     note: String,
     icon: Option<String>,
+    icon_url: Option<String>,
+    #[serde(default)]
+    pinned: bool,
+    tone: Option<Tone>,
+    badge: Option<String>,
     link: Link,
     health: Option<RawHealthCheck>,
     #[serde(default)]
@@ -208,6 +248,17 @@ fn validate_http_url(url: &str, what: &str) -> Result<(), String> {
     }
 }
 
+fn validate_icon_url(url: &str, what: &str) -> Result<(), String> {
+    if url.starts_with('/') && url.len() > 1 && !url.chars().any(char::is_whitespace) {
+        return Ok(());
+    }
+    validate_http_url(url, what)
+}
+
+fn normalize_badge(badge: Option<String>) -> Option<String> {
+    badge.map(|b| b.trim().to_owned()).filter(|b| !b.is_empty())
+}
+
 fn validate_fields(raw: Vec<RawFieldSpec>, context: &str) -> Result<Vec<FieldSpec>, String> {
     raw.into_iter()
         .enumerate()
@@ -246,6 +297,83 @@ fn validate_link(link: &Link, context: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn parse_service(
+    gi: usize,
+    si: usize,
+    rs: RawService,
+    service_ids: &mut HashSet<String>,
+) -> Result<Service, String> {
+    let ctx = format!("groups[{gi}].services[{si}] ({})", rs.id);
+    validate_id(&rs.id, &format!("groups[{gi}].services[{si}]"))?;
+    if !service_ids.insert(rs.id.clone()) {
+        return Err(format!("service {:?} is listed twice", rs.id));
+    }
+    if rs.name.trim().is_empty() {
+        return Err(format!("{ctx}: name must not be empty"));
+    }
+    if let Some(icon_url) = &rs.icon_url {
+        validate_icon_url(icon_url, &format!("{ctx}.icon_url"))?;
+    }
+    validate_link(&rs.link, &ctx)?;
+    let health = match rs.health {
+        Some(h) => {
+            validate_http_url(&h.url, &format!("{ctx}.health.url"))?;
+            let fields = validate_fields(h.fields, &format!("{ctx}.health"))?;
+            Some(HealthCheck { url: h.url, fields })
+        }
+        None => None,
+    };
+    let mut metrics = Vec::with_capacity(rs.metrics.len());
+    for (mi, rm) in rs.metrics.into_iter().enumerate() {
+        let mctx = format!("{ctx}.metrics[{mi}]");
+        validate_http_url(&rm.url, &format!("{mctx}.url"))?;
+        let fields = validate_fields(rm.fields, &mctx)?;
+        let name = rm
+            .name
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| rm.url.clone());
+        metrics.push(MetricSource {
+            name,
+            url: rm.url,
+            fields,
+        });
+    }
+    let mut action_ids = HashSet::new();
+    let mut actions = Vec::with_capacity(rs.actions.len());
+    for (ai, ra) in rs.actions.into_iter().enumerate() {
+        let actx = format!("{ctx}.actions[{ai}]");
+        validate_id(&ra.id, &actx)?;
+        if !action_ids.insert(ra.id.clone()) {
+            return Err(format!("{ctx}: action {:?} is listed twice", ra.id));
+        }
+        if ra.label.trim().is_empty() {
+            return Err(format!("{actx}: label must not be empty"));
+        }
+        validate_http_url(&ra.url, &format!("{actx}.url"))?;
+        actions.push(ActionSpec {
+            id: ra.id,
+            label: ra.label,
+            method: ra.method,
+            url: ra.url,
+            json: ra.json,
+        });
+    }
+    Ok(Service {
+        id: rs.id,
+        name: rs.name,
+        note: rs.note,
+        icon: rs.icon,
+        icon_url: rs.icon_url,
+        pinned: rs.pinned,
+        tone: rs.tone,
+        badge: normalize_badge(rs.badge),
+        link: rs.link,
+        health,
+        metrics,
+        actions,
+    })
+}
+
 /// Parses and validates a `dock.yaml` document.
 ///
 /// # Errors
@@ -272,74 +400,24 @@ pub fn parse(yaml: &str) -> Result<Config, String> {
         if !group_ids.insert(rg.id.clone()) {
             return Err(format!("group {:?} is listed twice", rg.id));
         }
+        if let Some(tab) = &rg.tab {
+            validate_id(tab, &format!("groups[{gi}].tab"))?;
+        }
+        if let Some(zone) = &rg.zone {
+            validate_id(zone, &format!("groups[{gi}].zone"))?;
+        }
         let mut services = Vec::with_capacity(rg.services.len());
         for (si, rs) in rg.services.into_iter().enumerate() {
-            let ctx = format!("groups[{gi}].services[{si}] ({})", rs.id);
-            validate_id(&rs.id, &format!("groups[{gi}].services[{si}]"))?;
-            if !service_ids.insert(rs.id.clone()) {
-                return Err(format!("service {:?} is listed twice", rs.id));
-            }
-            if rs.name.trim().is_empty() {
-                return Err(format!("{ctx}: name must not be empty"));
-            }
-            validate_link(&rs.link, &ctx)?;
-            let health = match rs.health {
-                Some(h) => {
-                    validate_http_url(&h.url, &format!("{ctx}.health.url"))?;
-                    let fields = validate_fields(h.fields, &format!("{ctx}.health"))?;
-                    Some(HealthCheck { url: h.url, fields })
-                }
-                None => None,
-            };
-            let mut metrics = Vec::with_capacity(rs.metrics.len());
-            for (mi, rm) in rs.metrics.into_iter().enumerate() {
-                let mctx = format!("{ctx}.metrics[{mi}]");
-                validate_http_url(&rm.url, &format!("{mctx}.url"))?;
-                let fields = validate_fields(rm.fields, &mctx)?;
-                let name = rm
-                    .name
-                    .filter(|n| !n.trim().is_empty())
-                    .unwrap_or_else(|| rm.url.clone());
-                metrics.push(MetricSource {
-                    name,
-                    url: rm.url,
-                    fields,
-                });
-            }
-            let mut action_ids = HashSet::new();
-            let mut actions = Vec::with_capacity(rs.actions.len());
-            for (ai, ra) in rs.actions.into_iter().enumerate() {
-                let actx = format!("{ctx}.actions[{ai}]");
-                validate_id(&ra.id, &actx)?;
-                if !action_ids.insert(ra.id.clone()) {
-                    return Err(format!("{ctx}: action {:?} is listed twice", ra.id));
-                }
-                if ra.label.trim().is_empty() {
-                    return Err(format!("{actx}: label must not be empty"));
-                }
-                validate_http_url(&ra.url, &format!("{actx}.url"))?;
-                actions.push(ActionSpec {
-                    id: ra.id,
-                    label: ra.label,
-                    method: ra.method,
-                    url: ra.url,
-                    json: ra.json,
-                });
-            }
-            services.push(Service {
-                id: rs.id,
-                name: rs.name,
-                note: rs.note,
-                icon: rs.icon,
-                link: rs.link,
-                health,
-                metrics,
-                actions,
-            });
+            services.push(parse_service(gi, si, rs, &mut service_ids)?);
         }
         groups.push(Group {
             id: rg.id,
             title: rg.title,
+            kind: rg.kind,
+            tab: rg.tab,
+            zone: rg.zone,
+            tone: rg.tone,
+            badge: normalize_badge(rg.badge),
             services,
         });
     }
@@ -461,6 +539,59 @@ groups:
             Some("https://youtube.example.com/"),
             "external href"
         );
+        assert_eq!(cfg.groups[0].kind, GroupKind::Apps, "default group kind");
+        assert!(!svc.pinned, "default pinned is false");
+    }
+
+    #[test]
+    fn parses_extended_group_and_service_metadata() {
+        let yaml = r"
+groups:
+  - id: studio-main
+    title: 通常スタジオ
+    kind: studio
+    tab: home
+    zone: main
+    tone: teal
+    badge: MAIN
+    services:
+      - id: image-desk
+        name: Image Desk
+        pinned: true
+        tone: teal
+        badge: v2
+        icon_url: https://example.com/favicon.svg
+        link: { host: agent-hub, port: 5020 }
+  - id: infra
+    title: GPU 監視
+    kind: monitor
+    tab: monitor
+    services:
+      - id: comfy
+        name: ComfyUI
+        icon_url: /icon.svg
+        link: { host: agent-hub, port: 8188 }
+";
+        let cfg = parse(yaml).expect("valid extended yaml");
+        let g0 = &cfg.groups[0];
+        assert_eq!(g0.kind, GroupKind::Studio);
+        assert_eq!(g0.tab.as_deref(), Some("home"));
+        assert_eq!(g0.zone.as_deref(), Some("main"));
+        assert_eq!(g0.tone, Some(Tone::Teal));
+        assert_eq!(g0.badge.as_deref(), Some("MAIN"));
+        let s0 = &g0.services[0];
+        assert!(s0.pinned);
+        assert_eq!(s0.tone, Some(Tone::Teal));
+        assert_eq!(s0.badge.as_deref(), Some("v2"));
+        assert_eq!(
+            s0.icon_url.as_deref(),
+            Some("https://example.com/favicon.svg")
+        );
+        assert_eq!(cfg.groups[1].kind, GroupKind::Monitor);
+        assert_eq!(
+            cfg.groups[1].services[0].icon_url.as_deref(),
+            Some("/icon.svg")
+        );
     }
 
     #[test]
@@ -494,6 +625,18 @@ groups:
             (
                 "groups: [{id: g, title: G, services: [{id: a, name: A, link: {port: 80}, actions: [{id: x, label: X, method: POST, url: \"ftp://x/a\"}]}]}]",
                 "http",
+            ),
+            (
+                "groups: [{id: g, title: G, tab: \"Bad Tab\", services: [{id: a, name: A, link: {port: 80}}]}]",
+                "tab",
+            ),
+            (
+                "groups: [{id: g, title: G, zone: \"Bad Zone\", services: [{id: a, name: A, link: {port: 80}}]}]",
+                "zone",
+            ),
+            (
+                "groups: [{id: g, title: G, services: [{id: a, name: A, icon_url: \"javascript:alert(1)\", link: {port: 80}}]}]",
+                "icon_url",
             ),
         ] {
             let err = parse(yaml).expect_err(yaml);

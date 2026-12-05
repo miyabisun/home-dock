@@ -2,25 +2,41 @@
 
 =kinari-tokens
   color-scheme: light
-  --c-surface: #faf6ef
-  --c-surface-raised: #fffdf8
-  --c-on-surface: #3a2f28
-  --c-muted: #6f6257
-  --c-border: #e3d9c9
-  --c-scrim: rgba(58, 47, 40, 0.4)
-  --c-accent: #0f6e68
-  --c-accent-subtle: rgba(15, 110, 104, 0.12)
-  --c-link: #14506e
-  --c-danger: #9c2b1d
-  --c-danger-subtle: #f9e9e4
-  --c-ok: #1d6f32
-  --c-ok-subtle: #e6f3ea
-  --c-warn: #8a5a00
-  --c-warn-subtle: #f8efda
-  --c-wash-base: #f6efe0
-  --c-wash-raised: #faf4ea
-  --c-hover-1: rgba(15, 110, 104, 0.1)
-  --c-hover-2: rgba(15, 110, 104, 0.16)
+  --c-surface: #f7f6f2
+  --c-wash-base: #efeee8
+  --c-surface-raised: #ffffff
+  --c-wash-raised: #f7f6f2
+  --c-on-surface: #262b2d
+  --c-muted: #5e676c
+  --c-border: #dcdad2
+  --c-scrim: rgba(38, 43, 45, 0.45)
+  --c-accent: #167966
+  --c-accent-text: #116252
+  --c-on-accent: #ffffff
+  --c-accent-subtle: rgba(22, 121, 102, 0.1)
+  --c-accent-border: rgba(22, 121, 102, 0.4)
+  --c-link: #145a7a
+  --c-danger: #b42c2c
+  --c-danger-subtle: rgba(180, 44, 44, 0.1)
+  --c-ok: #1b6b3a
+  --c-ok-subtle: rgba(27, 107, 58, 0.1)
+  --c-warn: #8a5600
+  --c-warn-subtle: rgba(138, 86, 0, 0.1)
+  --c-rose: #b03052
+  --c-rose-text: #9e2647
+  --c-rose-subtle: rgba(176, 48, 82, 0.1)
+  --c-rose-border: rgba(176, 48, 82, 0.4)
+  --c-blue: #1d5ca8
+  --c-blue-text: #1a5094
+  --c-blue-subtle: rgba(29, 92, 168, 0.1)
+  --c-amber: #8a5200
+  --c-amber-text: #7a4800
+  --c-amber-subtle: rgba(138, 82, 0, 0.1)
+  --c-slate: #4c5866
+  --c-slate-text: #45505c
+  --c-slate-subtle: rgba(76, 88, 102, 0.1)
+  --c-hover-1: rgba(22, 121, 102, 0.08)
+  --c-hover-2: rgba(22, 121, 102, 0.16)
 
 :root
   color-scheme: dark
@@ -39,26 +55,42 @@
   --radius-lg: 12px
   --radius-full: 9999px
   --header-h: 48px
-  --subheader-h: 40px
-  --c-surface: #191919
-  --c-surface-raised: #232323
-  --c-on-surface: #e6e6e6
-  --c-muted: #9a9a9a
-  --c-border: #333333
-  --c-scrim: rgba(0, 0, 0, 0.6)
-  --c-accent: #38b2ac
-  --c-accent-subtle: rgba(56, 178, 172, 0.16)
-  --c-link: #7fdbff
-  --c-danger: #ff6b6b
-  --c-danger-subtle: #3a1a1a
-  --c-ok: #5ec269
-  --c-ok-subtle: #1a3322
-  --c-warn: #e0a800
-  --c-warn-subtle: #332912
-  --c-wash-base: #232323
-  --c-wash-raised: var(--c-surface)
-  --c-hover-1: #333333
-  --c-hover-2: #3d3d3d
+  --bottom-nav-h: 56px
+  --c-surface: #111416
+  --c-wash-base: #161a1e
+  --c-surface-raised: #1d2227
+  --c-wash-raised: #161a1e
+  --c-on-surface: #e8eef2
+  --c-muted: #8d99a6
+  --c-border: #2c333b
+  --c-scrim: rgba(0, 0, 0, 0.65)
+  --c-accent: #2fb59b
+  --c-accent-text: #67d9c2
+  --c-on-accent: #091d19
+  --c-accent-subtle: rgba(47, 181, 155, 0.14)
+  --c-accent-border: rgba(47, 181, 155, 0.45)
+  --c-link: #67d9c2
+  --c-danger: #f06a6a
+  --c-danger-subtle: rgba(240, 106, 106, 0.14)
+  --c-ok: #45c486
+  --c-ok-subtle: rgba(69, 196, 134, 0.14)
+  --c-warn: #e6b34d
+  --c-warn-subtle: rgba(230, 179, 77, 0.14)
+  --c-rose: #d96b83
+  --c-rose-text: #f39cb0
+  --c-rose-subtle: rgba(217, 107, 131, 0.14)
+  --c-rose-border: rgba(217, 107, 131, 0.45)
+  --c-blue: #5ca4f6
+  --c-blue-text: #8cc2ff
+  --c-blue-subtle: rgba(92, 164, 246, 0.14)
+  --c-amber: #e2a43b
+  --c-amber-text: #f3c168
+  --c-amber-subtle: rgba(226, 164, 59, 0.14)
+  --c-slate: #90a0b2
+  --c-slate-text: #b4c0cd
+  --c-slate-subtle: rgba(144, 160, 178, 0.14)
+  --c-hover-1: rgba(232, 238, 242, 0.08)
+  --c-hover-2: rgba(232, 238, 242, 0.15)
 
 :root[data-theme="light"]
   +kinari-tokens
@@ -76,7 +108,7 @@ body
   color: var(--c-on-surface)
   font-family: system-ui, sans-serif
   font-size: var(--fs-lg)
-  line-height: 1.6
+  line-height: 1.5
 
 a
   color: var(--c-link)
@@ -88,23 +120,36 @@ a
 :focus:not(:focus-visible)
   outline: none
 
+.tabular
+  font-variant-numeric: tabular-nums
+
+.sr-only
+  position: absolute
+  width: 1px
+  height: 1px
+  overflow: hidden
+  clip: rect(0 0 0 0)
+  white-space: nowrap
+
 .content
   max-width: 960px
   margin: 0 auto
-  padding: var(--sp-4) var(--sp-3)
+  padding: var(--sp-3) var(--sp-3) calc(var(--bottom-nav-h) + var(--sp-4))
 
 .content-narrow
   max-width: 760px
+  padding-bottom: var(--sp-5)
 
 @media (min-width: 768px)
   .content
-    padding: var(--sp-5) var(--sp-3)
+    padding: var(--sp-4) var(--sp-4) var(--sp-5)
 
 .btn
   display: inline-flex
   align-items: center
   justify-content: center
   gap: var(--sp-1)
+  min-height: 36px
   padding: var(--sp-2) 14px
   border: 1px solid var(--c-border)
   border-radius: var(--radius-sm)
@@ -123,10 +168,15 @@ a
   opacity: 0.5
   cursor: default
 
+.btn-sm
+  min-height: 32px
+  padding: 5px 10px
+  font-size: var(--fs-xs)
+
 .btn-primary
   border-color: var(--c-accent)
   background: var(--c-accent)
-  color: var(--c-surface-raised)
+  color: var(--c-on-accent)
 
 .btn-primary:hover:not(:disabled)
   filter: brightness(1.06)
@@ -145,6 +195,7 @@ a
   color: var(--c-on-surface)
   text-decoration: none
   cursor: pointer
+  flex-shrink: 0
 
 .icon-btn:hover:not(:disabled)
   background: var(--c-hover-1)
@@ -160,7 +211,7 @@ a
   padding: 2px var(--sp-2)
   border-radius: var(--radius-full)
   font-size: var(--fs-xs)
-  font-weight: 500
+  font-weight: 600
   line-height: 1.4
   white-space: nowrap
 
@@ -179,6 +230,28 @@ a
 .badge-muted
   background: var(--c-wash-base)
   color: var(--c-muted)
+
+.badge-teal
+  background: var(--c-accent-subtle)
+  color: var(--c-accent-text)
+  border: 1px solid var(--c-accent-border)
+
+.badge-rose
+  background: var(--c-rose-subtle)
+  color: var(--c-rose-text)
+  border: 1px solid var(--c-rose-border)
+
+.badge-blue
+  background: var(--c-blue-subtle)
+  color: var(--c-blue-text)
+
+.badge-amber
+  background: var(--c-amber-subtle)
+  color: var(--c-amber-text)
+
+.badge-slate
+  background: var(--c-slate-subtle)
+  color: var(--c-slate-text)
 
 .dot
   width: 6px

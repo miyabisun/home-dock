@@ -175,20 +175,41 @@ mod tests {
         .expect("json")
     }
 
-    #[tokio::test]
-    async fn probes_live_endpoints_extracts_metrics_and_runs_actions() {
-        let action_hits = Arc::new(AtomicUsize::new(0));
-        let (port, server) = start_mock_upstream(action_hits.clone()).await;
+    fn assert_extended_metadata(dock: &Value) {
+        assert_eq!(dock["groups"][0]["kind"], "studio", "group kind serialized");
+        assert_eq!(dock["groups"][0]["tab"], "home", "group tab serialized");
+        assert_eq!(dock["groups"][0]["zone"], "main", "group zone serialized");
+        assert_eq!(dock["groups"][0]["tone"], "teal", "group tone serialized");
+        assert_eq!(dock["groups"][0]["badge"], "MAIN", "group badge serialized");
+        let svc0 = &dock["groups"][0]["services"][0];
+        assert_eq!(svc0["pinned"], true, "service pinned serialized");
+        assert_eq!(svc0["tone"], "teal", "service tone serialized");
+        assert_eq!(svc0["badge"], "v1", "service badge serialized");
+        assert_eq!(
+            svc0["icon_url"], "https://example.com/icon.svg",
+            "service icon_url serialized"
+        );
+    }
 
-        let yaml = format!(
+    fn sample_probe_yaml(port: u16) -> String {
+        format!(
             r"
 title: Test Dock
 groups:
   - id: main
     title: Main
+    kind: studio
+    tab: home
+    zone: main
+    tone: teal
+    badge: MAIN
     services:
       - id: svc-ok
         name: Healthy Service
+        pinned: true
+        tone: teal
+        badge: v1
+        icon_url: https://example.com/icon.svg
         link: {{ port: {port} }}
         health:
           url: http://127.0.0.1:{port}/health
@@ -220,7 +241,14 @@ groups:
         health:
           url: http://127.0.0.1:1/nope
 "
-        );
+        )
+    }
+
+    #[tokio::test]
+    async fn probes_live_endpoints_extracts_metrics_and_runs_actions() {
+        let action_hits = Arc::new(AtomicUsize::new(0));
+        let (port, server) = start_mock_upstream(action_hits.clone()).await;
+        let yaml = sample_probe_yaml(port);
 
         let router = app(sample_state(&yaml));
         let resp = router
@@ -239,6 +267,7 @@ groups:
         assert_eq!(dock["summary"]["ok"], 1, "one ok service");
         assert_eq!(dock["summary"]["degraded"], 1, "one degraded service");
         assert_eq!(dock["summary"]["down"], 1, "one down service");
+        assert_extended_metadata(&dock);
         let fields = dock["groups"][0]["services"][0]["fields"]
             .as_array()
             .expect("fields");
