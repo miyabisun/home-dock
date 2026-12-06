@@ -1,15 +1,25 @@
-//! Real-browser verification of Home Dock in Chromium via `ChromeDriver`.
+//! Real-browser verification of Home Dock in `chrome-headless-shell` over CDP.
+//!
+//! One browser and one server: tests run in parallel (up to four concurrent `BrowserContext`s
+//! inside that single browser), each on an isolated page in a 1280x720 dark window. Set
+//! `CHROME_CDP_URL=ws://...` to reuse an already running `chrome-headless-shell`.
 #![allow(clippy::unwrap_used)]
 use serde_json::{Value, json};
 use std::{future::Future, pin::Pin, sync::Arc, time::Instant};
+use tokio::sync::Semaphore;
 
-use browser::Page;
+use browser::{Browser, Page};
 use server::Server;
 
 #[path = "support/browser.rs"]
 mod browser;
+#[path = "support/cdp.rs"]
+mod cdp;
 #[path = "support/server.rs"]
 mod server;
+
+/// Maximum number of concurrent `BrowserContext`s sharing the single browser process.
+const CONCURRENCY: usize = 4;
 
 type Run = Pin<Box<dyn Future<Output = ()> + Send>>;
 type Test = (&'static str, fn(Arc<Page>, Arc<Server>) -> Run);
@@ -446,26 +456,39 @@ async fn main() -> std::process::ExitCode {
     }
     let began = Instant::now();
     let server = Arc::new(Server::start().await);
-    let page = Arc::new(Page::start(&[PAGE_JS]).await);
+    let browser = Arc::new(Browser::start().await);
+    let limit = Arc::new(Semaphore::new(CONCURRENCY));
+
+    let mut handles = Vec::with_capacity(tests.len());
+    for &(title, test) in &tests {
+        let server = Arc::clone(&server);
+        let browser = Arc::clone(&browser);
+        let limit = Arc::clone(&limit);
+        handles.push(tokio::spawn(async move {
+            let _permit = limit.acquire_owned().await.unwrap();
+            let page = Arc::new(browser.new_page(&[PAGE_JS]).await);
+            page.open(&server.url("/healthz")).await;
+            page.look("dark", 1280, 720).await;
+            let started = Instant::now();
+            let ran = tokio::spawn(test(Arc::clone(&page), Arc::clone(&server))).await;
+            let took = started.elapsed().as_secs_f64();
+            page.close().await;
+            (title, ran, took)
+        }));
+    }
+
     let mut failed = Vec::new();
-    for (title, test) in &tests {
-        page.open(&server.url("/healthz")).await;
-        page.js("localStorage.clear(); sessionStorage.clear();", Value::Null)
-            .await;
-        page.look("dark", 1280, 720).await;
-        let began = Instant::now();
-        let ran = tokio::spawn(test(page.clone(), server.clone())).await;
-        let took = began.elapsed().as_secs_f64();
+    for handle in handles {
+        let (title, ran, took) = handle.await.unwrap();
         match ran {
             Ok(()) => println!("test {title} ... ok ({took:.2}s)"),
             Err(error) => {
                 println!("test {title} ... FAILED: {}", said(&*error.into_panic()));
-                failed.push(*title);
+                failed.push(title);
             }
         }
     }
-    let page = Arc::try_unwrap(page).ok().unwrap();
-    page.close().await;
+    Arc::try_unwrap(browser).ok().unwrap().close().await;
     let seconds = began.elapsed().as_secs_f64();
     if failed.is_empty() {
         println!(

@@ -64,8 +64,8 @@ describe("router", () => {
     teardown();
   });
 
-  // Records whether the router took the click, then stops jsdom's own
-  // navigation, which it does not implement.
+  // Records whether the router took the click, then stops the test DOM's own
+  // default link navigation.
   function clickOutcome(anchor: HTMLAnchorElement): boolean {
     let prevented = false;
     const record = (event: Event) => {

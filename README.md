@@ -88,8 +88,8 @@ npm --prefix client run build
 npm --prefix client run lint:design
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo test --lib --bins --test port
-cargo test --test page   # real browser layout checks (requires bin/browser install)
+cargo test --lib --bins --test port --test cdp
+cargo test --test page   # real browser layout checks via CDP (set CHROME_CDP_URL to reuse an existing browser)
 ```
 
 ## License
