@@ -47,6 +47,10 @@ const TESTS: &[Test] = &[
         "structured mobile home fits one screen and separates zones and monitor tab",
         structured_home_fits_mobile_and_separates_zones_and_monitor
     ),
+    test!(
+        "home tab bundles render in order below studios without overflow",
+        home_tab_bundles_render_in_order_without_overflow
+    ),
 ];
 
 const PAGE_JS: &str = include_str!("support/page.js");
@@ -401,6 +405,136 @@ async fn structured_home_fits_mobile_and_separates_zones_and_monitor(
     page.until(
         "monitor tab renders cards",
         "return document.querySelectorAll('.monitor-card').length === 2;",
+        Value::Null,
+    )
+    .await;
+}
+
+fn home_bundle_sample_dock() -> Value {
+    let app = |id: &str, name: &str, icon: &str, tone: &str, port: u16, pinned: bool| {
+        json!({
+            "id": id,
+            "name": name,
+            "note": "説明",
+            "icon": icon,
+            "pinned": pinned,
+            "tone": tone,
+            "link": {"port": port},
+            "status": "ok",
+            "latency_ms": 5,
+            "fields": [],
+            "actions": [],
+            "has_data": false
+        })
+    };
+    json!({
+        "title": "Home Dock",
+        "checked_at_unix": 1_764_400_000,
+        "summary": { "total": 10, "monitored": 10, "ok": 10, "degraded": 0, "down": 0 },
+        "groups": [
+            {
+                "id": "studio-main",
+                "title": "通常スタジオ",
+                "kind": "studio",
+                "zone": "main",
+                "tone": "teal",
+                "badge": "MAIN",
+                "services": [app("image-desk", "Image Desk", "image", "teal", 5020, false)]
+            },
+            {
+                "id": "home-economy",
+                "title": "家計・タスク管理",
+                "kind": "apps",
+                "tab": "home",
+                "services": [
+                    app("home-butler", "Home Butler", "sparkles", "teal", 5022, false),
+                    app("todo", "ToDo", "check-square", "amber", 5009, false),
+                    app("money-ledger", "Money Ledger", "activity", "teal", 5014, false)
+                ]
+            },
+            {
+                "id": "web-services",
+                "title": "Web サービス",
+                "kind": "apps",
+                "tab": "home",
+                "services": [
+                    app("novel", "Novel", "book", "blue", 5001, false),
+                    app("5ch", "5ch", "message-square", "slate", 5002, false),
+                    app("youtube", "YouTube Feed", "play", "rose", 5003, false)
+                ]
+            },
+            {
+                "id": "daily",
+                "title": "日常・ツール",
+                "kind": "apps",
+                "tab": "life",
+                "services": [app("news", "News", "globe", "amber", 5004, true)]
+            },
+            {
+                "id": "studio-diy",
+                "title": "DIY",
+                "kind": "apps",
+                "tab": "studio",
+                "services": [
+                    app("orca-server", "OrcaServer", "printer", "teal", 5008, false),
+                    app("scad-live", "SCAD Live", "box", "teal", 5003, false),
+                    app("label", "Label", "tag", "amber", 5006, false)
+                ]
+            }
+        ]
+    })
+}
+
+async fn home_tab_bundles_render_in_order_without_overflow(page: Arc<Page>, server: Arc<Server>) {
+    lay_dock(&page, home_bundle_sample_dock()).await;
+
+    for (width, height) in [(375, 812), (1280, 720)] {
+        page.look("dark", width, height).await;
+        page.open(&server.url("/")).await;
+        page.until(
+            "home bundles rendered",
+            "return document.querySelectorAll('.home-section').length === 4;",
+            Value::Null,
+        )
+        .await;
+        let metrics = page
+            .js(
+                "return { \
+                   scrollWidth: document.documentElement.scrollWidth, \
+                   headings: [...document.querySelectorAll('.home-section h2')].map((el) => el.textContent), \
+                   colsBtns: document.querySelectorAll('.cols-btn').length \
+                 };",
+                Value::Null,
+            )
+            .await;
+        assert_eq!(
+            metrics["scrollWidth"], width,
+            "overflow at {width}: {metrics}"
+        );
+        assert_eq!(
+            metrics["headings"],
+            json!([
+                "制作スタジオ",
+                "家計・タスク管理",
+                "Web サービス",
+                "よく使うアプリ"
+            ]),
+            "unexpected home section heading order: {metrics}"
+        );
+        assert_eq!(
+            metrics["colsBtns"], 1,
+            "expected a single column toggle button on home tab: {metrics}"
+        );
+    }
+
+    page.js(
+        "[...document.querySelectorAll('.desktop-tab')].find((b) => b.textContent.includes('制作')).click();",
+        Value::Null,
+    )
+    .await;
+    page.until(
+        "studio tab shows DIY at the end",
+        "return [...document.querySelectorAll('.group h2')].map((el) => el.textContent).at(-1) === 'DIY';",
         Value::Null,
     )
     .await;

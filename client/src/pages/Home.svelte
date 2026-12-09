@@ -15,10 +15,12 @@
     groupsForTab,
     hasMonitorAlert,
     hasStructuredLayout,
+    homeGroups,
     loadLocalPins,
     loadPinCols,
     loadZoneFilter,
     pinnedServices,
+    resolveGroupTab,
     resolveGroupTone,
     resolveServiceTone,
     saveLocalPins,
@@ -28,6 +30,7 @@
     studioGroups,
     TABS,
     type PinCols,
+    type PinnedItem,
     type TabId,
     type ZoneFilter,
   } from "../lib/dock";
@@ -88,6 +91,7 @@
   let isSearching = $derived(query.trim().length > 0);
   let searchResults = $derived(dock ? searchDock(dock, query) : []);
   let homeStudios = $derived(dock ? studioGroups(dock, zoneFilter) : []);
+  let homeBundles = $derived(dock ? homeGroups(dock) : []);
   let homePins = $derived(dock ? pinnedServices(dock, localPins) : []);
   let tabGroups = $derived(
     dock ? groupsForTab(dock, activeTab, zoneFilter) : [],
@@ -457,54 +461,53 @@
       </section>
     {/if}
 
+    {#each homeBundles as group, idx (group.id)}
+      <section class="home-section" aria-labelledby={`home-group-${group.id}`}>
+        <div class="section-head">
+          <h2 id={`home-group-${group.id}`}>{group.title}</h2>
+          <div class="section-meta">
+            <span class="count-label tabular">{group.services.length} 件</span>
+            {#if idx === 0}
+              <button
+                class="cols-btn"
+                type="button"
+                aria-label={pinCols === 2 ? "4列表示に切替" : "2列表示に切替"}
+                onclick={togglePinCols}
+              >
+                <Icon name="grid" />
+                <span class="tabular">{pinCols}列</span>
+              </button>
+            {/if}
+          </div>
+        </div>
+
+        {@render pinTileGrid(
+          group.services.map((service) => ({ service, group })),
+        )}
+      </section>
+    {/each}
+
     {#if homePins.length > 0}
       <section class="home-section" aria-labelledby="heading-pins">
         <div class="section-head">
           <h2 id="heading-pins">よく使うアプリ</h2>
           <div class="section-meta">
             <span class="count-label tabular">{homePins.length} 件</span>
-            <button
-              class="cols-btn"
-              type="button"
-              aria-label={pinCols === 2 ? "4列表示に切替" : "2列表示に切替"}
-              onclick={togglePinCols}
-            >
-              <Icon name="grid" />
-              <span class="tabular">{pinCols}列</span>
-            </button>
+            {#if homeBundles.length === 0}
+              <button
+                class="cols-btn"
+                type="button"
+                aria-label={pinCols === 2 ? "4列表示に切替" : "2列表示に切替"}
+                onclick={togglePinCols}
+              >
+                <Icon name="grid" />
+                <span class="tabular">{pinCols}列</span>
+              </button>
+            {/if}
           </div>
         </div>
 
-        <ul class="pin-grid" class:cols-4={pinCols === 4}>
-          {#each homePins as item (item.service.id)}
-            {@const svc = item.service}
-            {@const resolved = serviceUrl(svc)}
-            {@const sTone = resolveServiceTone(svc, item.group)}
-            <li class="pin-tile">
-              <a class="pin-link" href={resolved.url}>
-                <ServiceIcon
-                  icon={svc.icon}
-                  iconUrl={svc.icon_url}
-                  tone={sTone}
-                  size={pinCols === 4 ? "md" : "sm"}
-                />
-                <span class="pin-text">
-                  <span class="pin-name">{svc.name}</span>
-                  {#if pinCols === 2 && svc.note}
-                    <span class="pin-note">{svc.note}</span>
-                  {/if}
-                </span>
-                {#if svc.status !== "unmonitored"}
-                  <span
-                    class={`status-dot ${dotToneClass(svc.status)}`}
-                    aria-label={statusLabel(svc.status)}
-                    title={statusLabel(svc.status)}
-                  ></span>
-                {/if}
-              </a>
-            </li>
-          {/each}
-        </ul>
+        {@render pinTileGrid(homePins)}
       </section>
     {/if}
   {:else if activeTab === "studio"}
@@ -553,7 +556,7 @@
       <p class="state">暮らしアプリがありません</p>
     {:else}
       {#each tabGroups as group (group.id)}
-        {@render standardGroup(group, true)}
+        {@render standardGroup(group, resolveGroupTab(group) !== "home")}
       {/each}
     {/if}
   {:else if activeTab === "monitor"}
@@ -681,6 +684,39 @@
     </div>
   </nav>
 {/if}
+
+{#snippet pinTileGrid(items: PinnedItem[])}
+  <ul class="pin-grid" class:cols-4={pinCols === 4}>
+    {#each items as item (item.service.id)}
+      {@const svc = item.service}
+      {@const resolved = serviceUrl(svc)}
+      {@const sTone = resolveServiceTone(svc, item.group)}
+      <li class="pin-tile">
+        <a class="pin-link" href={resolved.url}>
+          <ServiceIcon
+            icon={svc.icon}
+            iconUrl={svc.icon_url}
+            tone={sTone}
+            size={pinCols === 4 ? "md" : "sm"}
+          />
+          <span class="pin-text">
+            <span class="pin-name">{svc.name}</span>
+            {#if pinCols === 2 && svc.note}
+              <span class="pin-note">{svc.note}</span>
+            {/if}
+          </span>
+          {#if svc.status !== "unmonitored"}
+            <span
+              class={`status-dot ${dotToneClass(svc.status)}`}
+              aria-label={statusLabel(svc.status)}
+              title={statusLabel(svc.status)}
+            ></span>
+          {/if}
+        </a>
+      </li>
+    {/each}
+  </ul>
+{/snippet}
 
 {#snippet standardGroup(group: GroupView, allowPinToggle = false)}
   {@const gTone = resolveGroupTone(group)}

@@ -5,6 +5,7 @@ import {
   groupsForTab,
   hasMonitorAlert,
   hasStructuredLayout,
+  homeGroups,
   pinnedServices,
   resolveGroupTab,
   resolveGroupTone,
@@ -118,6 +119,59 @@ describe("dock view helpers", () => {
 
     const pins = pinnedServices(STRUCTURED_DOCK, new Set(["comic"]));
     expect(pins.map((p) => p.service.id)).toEqual(["novel", "comic"]);
+  });
+
+  it("extracts tab:home groups in order and excludes them from pinned apps", () => {
+    const dockWithHomeGroups: DockView = {
+      ...STRUCTURED_DOCK,
+      groups: [
+        STRUCTURED_DOCK.groups[0],
+        {
+          id: "home-life",
+          title: "家計・タスク管理",
+          kind: "apps",
+          tab: "home",
+          services: [
+            svc({ id: "home-butler", name: "Home Butler", pinned: true }),
+            svc({ id: "todo", name: "ToDo" }),
+          ],
+        },
+        {
+          id: "empty-home",
+          title: "空の束",
+          kind: "apps",
+          tab: "home",
+          services: [],
+        },
+        {
+          id: "web-services",
+          title: "Web サービス",
+          kind: "apps",
+          tab: "home",
+          services: [svc({ id: "novel", name: "Novel" })],
+        },
+        {
+          id: "daily",
+          title: "日常・ツール",
+          kind: "apps",
+          tab: "life",
+          services: [svc({ id: "news", name: "News", pinned: true })],
+        },
+      ],
+    };
+
+    expect(homeGroups(dockWithHomeGroups).map((g) => g.id)).toEqual([
+      "home-life",
+      "web-services",
+    ]);
+    expect(
+      pinnedServices(dockWithHomeGroups, new Set(["todo"])).map(
+        (p) => p.service.id,
+      ),
+    ).toEqual(["news"]);
+    expect(
+      groupsForTab(dockWithHomeGroups, "life", "all").map((g) => g.id),
+    ).toEqual(["home-life", "empty-home", "web-services", "daily"]);
   });
 
   it("separates tabs and searches across every tab", () => {

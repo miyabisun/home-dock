@@ -95,6 +95,16 @@ export function studioGroups(
   );
 }
 
+export function homeGroups(dock: DockView): GroupView[] {
+  return dock.groups.filter(
+    (group) =>
+      group.kind !== "studio" &&
+      group.kind !== "monitor" &&
+      resolveGroupTab(group) === "home" &&
+      group.services.length > 0,
+  );
+}
+
 export interface PinnedItem {
   service: ServiceView;
   group: GroupView;
@@ -106,7 +116,7 @@ export function pinnedServices(
 ): PinnedItem[] {
   const result: PinnedItem[] = [];
   for (const group of dock.groups) {
-    if (group.kind === "studio") continue;
+    if (group.kind === "studio" || resolveGroupTab(group) === "home") continue;
     for (const service of group.services) {
       if (service.pinned || localPins.has(service.id)) {
         result.push({ service, group });

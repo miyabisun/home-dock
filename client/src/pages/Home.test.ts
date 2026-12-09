@@ -270,4 +270,150 @@ describe("Home", () => {
     });
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it("renders tab:home groups below studios without duplicating them in pinned apps", async () => {
+    const dockWithHomeGroups: DockView = {
+      ...STRUCTURED_DOCK,
+      groups: [
+        STRUCTURED_DOCK.groups[0],
+        {
+          id: "home-life",
+          title: "家計・タスク管理",
+          kind: "apps",
+          tab: "home",
+          services: [
+            {
+              id: "home-butler",
+              name: "Home Butler",
+              note: "家計とToDo連携",
+              icon: "sparkles",
+              pinned: true,
+              tone: "teal",
+              link: { port: 5022 },
+              status: "ok",
+              fields: [],
+              actions: [],
+              has_data: true,
+            },
+          ],
+        },
+        {
+          id: "web-services",
+          title: "Web サービス",
+          kind: "apps",
+          tab: "home",
+          services: [
+            {
+              id: "novel",
+              name: "Novel",
+              note: "小説リーダー",
+              icon: "book",
+              tone: "blue",
+              link: { href: "https://novel.sis.jp/" },
+              status: "ok",
+              fields: [],
+              actions: [],
+              has_data: false,
+            },
+            {
+              id: "5ch",
+              name: "5ch",
+              note: "5ch ビューア",
+              icon: "message-square",
+              tone: "slate",
+              link: { href: "https://5ch.sis.jp/" },
+              status: "ok",
+              fields: [],
+              actions: [],
+              has_data: false,
+            },
+            {
+              id: "youtube",
+              name: "YouTube Feed",
+              note: "購読チャンネルの新着",
+              icon: "play",
+              tone: "rose",
+              link: { href: "https://youtube.sis.jp/" },
+              status: "ok",
+              fields: [],
+              actions: [],
+              has_data: false,
+            },
+          ],
+        },
+        {
+          id: "daily",
+          title: "日常・ツール",
+          kind: "apps",
+          tab: "life",
+          services: [
+            {
+              id: "news",
+              name: "News",
+              note: "新着まとめ",
+              icon: "globe",
+              pinned: true,
+              tone: "amber",
+              link: { href: "https://news.sis.jp/" },
+              status: "ok",
+              fields: [],
+              actions: [],
+              has_data: false,
+            },
+            {
+              id: "comic",
+              name: "Comic",
+              note: "漫画ビューア",
+              icon: "book",
+              link: { port: 5000 },
+              status: "unmonitored",
+              fields: [],
+              actions: [],
+              has_data: false,
+            },
+          ],
+        },
+      ],
+    };
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      mockJsonResponse(dockWithHomeGroups),
+    );
+
+    const { container } = render(Home);
+
+    await waitFor(() => {
+      expect(screen.getByText("家計・タスク管理")).toBeTruthy();
+    });
+    const headings = [...container.querySelectorAll(".home-section h2")].map(
+      (el) => el.textContent,
+    );
+    expect(headings).toEqual([
+      "制作スタジオ",
+      "家計・タスク管理",
+      "Web サービス",
+      "よく使うアプリ",
+    ]);
+    expect(screen.getAllByText("Home Butler")).toHaveLength(1);
+    expect(container.querySelectorAll(".cols-btn")).toHaveLength(1);
+
+    await fireEvent.click(
+      screen.getByRole("button", { name: "4列表示に切替" }),
+    );
+    const pinGrids = [...container.querySelectorAll(".pin-grid")];
+    expect(pinGrids).toHaveLength(3);
+    expect(pinGrids.every((el) => el.classList.contains("cols-4"))).toBe(true);
+
+    const lifeTabs = screen.getAllByRole("tab", { name: /暮らし/ });
+    await fireEvent.click(lifeTabs[0]);
+    expect(screen.getByText("家計・タスク管理")).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: /Home Butler をホームにピン留め/ }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /Novel をホームにピン留め/ }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /Comic をホームにピン留め/ }),
+    ).toBeTruthy();
+  });
 });
