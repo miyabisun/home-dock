@@ -569,4 +569,40 @@ groups:
             "remote host synthesized"
         );
     }
+
+    #[tokio::test]
+    async fn api_dock_and_mcp_preserve_dev_tab_metadata() {
+        let yaml = r"
+title: Home Dock
+default_host: node-a
+groups:
+  - id: dev-agents
+    title: 開発・エージェント
+    tab: dev
+    services:
+      - id: agent-talk
+        name: Agent Talk
+        note: エージェント対話
+        link: { port: 5002 }
+";
+        let router = app(sample_state(yaml));
+        let dock_resp = get_uri(router.clone(), "/api/dock").await;
+        assert_eq!(dock_resp.status(), StatusCode::OK, "api dock ok");
+        let dock = json_body(dock_resp).await;
+        assert_eq!(dock["groups"][0]["tab"], "dev", "api dock exposes tab: dev");
+
+        let listed = mcp_call(&router, "dock_servers", json!({ "query": "dev" })).await;
+        let lsc = &listed["structuredContent"];
+        assert_eq!(lsc["service_count"], 1, "mcp query matches dev tab");
+        assert_eq!(
+            lsc["servers"][0]["services"][0]["tab"], "dev",
+            "mcp dock_servers exposes tab"
+        );
+
+        let detail = mcp_call(&router, "dock_service", json!({ "id": "agent-talk" })).await;
+        assert_eq!(
+            detail["structuredContent"]["tab"], "dev",
+            "mcp dock_service exposes tab"
+        );
+    }
 }

@@ -1,6 +1,6 @@
 import type { DockView, GroupView, ServiceView, Summary, Tone } from "./api";
 
-export type TabId = "home" | "studio" | "life" | "monitor";
+export type TabId = "home" | "studio" | "dev" | "life" | "monitor";
 export type ZoneFilter = "all" | "main" | "alt";
 export type PinCols = 2 | 4;
 
@@ -13,6 +13,7 @@ export interface TabSpec {
 export const TABS: readonly TabSpec[] = [
   { id: "home", label: "ホーム", icon: "home" },
   { id: "studio", label: "制作", icon: "sparkles" },
+  { id: "dev", label: "開発", icon: "terminal" },
   { id: "life", label: "暮らし", icon: "sliders" },
   { id: "monitor", label: "監視", icon: "activity" },
 ] as const;
@@ -25,6 +26,7 @@ function isTabId(value: string | undefined): value is TabId {
   return (
     value === "home" ||
     value === "studio" ||
+    value === "dev" ||
     value === "life" ||
     value === "monitor"
   );
@@ -35,6 +37,11 @@ export function resolveGroupTab(group: GroupView): TabId {
   if (group.kind === "studio") return "studio";
   if (group.kind === "monitor") return "monitor";
   return "life";
+}
+
+export function visibleTabs(dock: DockView): readonly TabSpec[] {
+  const hasDev = dock.groups.some((group) => resolveGroupTab(group) === "dev");
+  return hasDev ? TABS : TABS.filter((tab) => tab.id !== "dev");
 }
 
 export function resolveGroupTone(group: GroupView): Tone {
@@ -134,8 +141,14 @@ export function groupsForTab(
   if (tab === "studio") {
     return dock.groups.filter(
       (g) =>
-        (g.kind === "studio" || resolveGroupTab(g) === "studio") &&
+        ((g.kind === "studio" && resolveGroupTab(g) !== "dev") ||
+          resolveGroupTab(g) === "studio") &&
         matchesZone(g, zoneFilter),
+    );
+  }
+  if (tab === "dev") {
+    return dock.groups.filter(
+      (g) => resolveGroupTab(g) === "dev" && g.services.length > 0,
     );
   }
   if (tab === "life") {
@@ -144,15 +157,19 @@ export function groupsForTab(
         g.kind !== "studio" &&
         g.kind !== "monitor" &&
         resolveGroupTab(g) !== "monitor" &&
-        resolveGroupTab(g) !== "studio",
+        resolveGroupTab(g) !== "studio" &&
+        resolveGroupTab(g) !== "dev",
     );
   }
   if (tab === "monitor") {
     const explicit = dock.groups.filter(
-      (g) => g.kind === "monitor" || resolveGroupTab(g) === "monitor",
+      (g) =>
+        (g.kind === "monitor" && resolveGroupTab(g) !== "dev") ||
+        resolveGroupTab(g) === "monitor",
     );
     if (explicit.length > 0) return explicit;
     return dock.groups
+      .filter((g) => resolveGroupTab(g) !== "dev")
       .map((g) => ({
         ...g,
         services: g.services.filter((s) => s.status !== "unmonitored"),

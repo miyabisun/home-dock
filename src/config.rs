@@ -811,6 +811,14 @@ groups:
         name: ComfyUI
         icon_url: /icon.svg
         link: { host: agent-hub, port: 8188 }
+  - id: dev-agents
+    title: 開発・エージェント
+    kind: apps
+    tab: dev
+    services:
+      - id: agent-talk
+        name: Agent Talk
+        link: { host: agent-hub, port: 5002 }
 ";
         let cfg = parse(yaml).expect("valid extended yaml");
         let g0 = &cfg.groups[0];
@@ -832,6 +840,7 @@ groups:
             cfg.groups[1].services[0].icon_url.as_deref(),
             Some("/icon.svg")
         );
+        assert_eq!(cfg.groups[2].tab.as_deref(), Some("dev"));
     }
 
     #[test]

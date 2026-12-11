@@ -62,6 +62,8 @@ pub struct ServerAppView {
     pub group_id: String,
     pub group_title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub tab: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub zone: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
@@ -114,6 +116,8 @@ pub struct ServiceDetail {
     pub group_id: String,
     pub group_title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub tab: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub zone: Option<String>,
     pub server: String,
     pub server_name: String,
@@ -164,6 +168,10 @@ fn app_matches_query(entry: &ServerEntry, app: &ServerAppView, needle_lower: &st
         || contains_ci(&app.note, needle_lower)
         || contains_ci(&app.group_id, needle_lower)
         || contains_ci(&app.group_title, needle_lower)
+        || app
+            .tab
+            .as_deref()
+            .is_some_and(|t| contains_ci(t, needle_lower))
         || contains_ci(&app.url, needle_lower)
         || app
             .https_url
@@ -263,6 +271,7 @@ pub fn build_servers_catalog(
                 note: svc_view.note.clone(),
                 group_id: group.id.clone(),
                 group_title: group.title.clone(),
+                tab: group.tab.clone(),
                 zone: group.zone.clone(),
                 port: endpoints.port,
                 https_port: endpoints.https_port,
@@ -329,6 +338,7 @@ pub fn build_service_detail(config: &Config, data: ServiceDataView) -> Option<Se
         note: data.service.note,
         group_id: group.id.clone(),
         group_title: group.title.clone(),
+        tab: group.tab.clone(),
         zone: group.zone.clone(),
         server: endpoints.server,
         server_name,

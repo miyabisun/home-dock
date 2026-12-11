@@ -51,6 +51,10 @@ const TESTS: &[Test] = &[
         "home tab bundles render in order below studios without overflow",
         home_tab_bundles_render_in_order_without_overflow
     ),
+    test!(
+        "dev tab isolates services, supports empty state, and fits mobile and desktop",
+        dev_tab_isolates_services_and_fits_viewports
+    ),
 ];
 
 const PAGE_JS: &str = include_str!("support/page.js");
@@ -359,7 +363,8 @@ async fn structured_home_fits_mobile_and_separates_zones_and_monitor(
                     "return { \
                        scrollWidth: document.documentElement.scrollWidth, \
                        scrollHeight: document.documentElement.scrollHeight, \
-                       monitorCards: document.querySelectorAll('.monitor-card').length \
+                       monitorCards: document.querySelectorAll('.monitor-card').length, \
+                       devTabs: [...document.querySelectorAll('[role=\"tab\"]')].filter((b) => b.textContent.includes('開発')).length \
                      };",
                     Value::Null,
                 )
@@ -371,6 +376,10 @@ async fn structured_home_fits_mobile_and_separates_zones_and_monitor(
             assert_eq!(
                 metrics["monitorCards"], 0,
                 "{look}: monitor cards must not appear on home tab"
+            );
+            assert_eq!(
+                metrics["devTabs"], 0,
+                "{look}: dev tab must stay hidden when no tab:dev group exists"
             );
             if width == 390 && height == 844 {
                 assert!(
@@ -535,6 +544,212 @@ async fn home_tab_bundles_render_in_order_without_overflow(page: Arc<Page>, serv
     page.until(
         "studio tab shows DIY at the end",
         "return [...document.querySelectorAll('.group h2')].map((el) => el.textContent).at(-1) === 'DIY';",
+        Value::Null,
+    )
+    .await;
+}
+
+fn dev_tab_sample_dock() -> Value {
+    let mut dock = structured_sample_dock();
+    dock["groups"].as_array_mut().unwrap().push(json!({
+        "id": "dev-agents",
+        "title": "開発・エージェント",
+        "kind": "apps",
+        "tab": "dev",
+        "tone": "teal",
+        "services": [
+            {
+                "id": "agent-talk-dev",
+                "name": "Agent Talk",
+                "note": "エージェント対話 UI",
+                "icon": "terminal",
+                "pinned": true,
+                "tone": "teal",
+                "link": {"host": "agent-hub", "port": 5002},
+                "status": "ok",
+                "latency_ms": 6,
+                "fields": [{"label": "セッション", "value": "3"}],
+                "actions": [],
+                "has_data": true
+            },
+            {
+                "id": "hermes-agent",
+                "name": "Hermes Agent",
+                "note": "自律エージェント",
+                "icon": "cpu",
+                "tone": "blue",
+                "link": {"host": "agent-hub", "port": 5030},
+                "status": "ok",
+                "latency_ms": 9,
+                "fields": [{"label": "稼働", "value": "待機中"}],
+                "actions": [],
+                "has_data": true
+            }
+        ]
+    }));
+    dock
+}
+
+async fn assert_dev_tab_viewport(
+    page: &Page,
+    server: &Server,
+    theme: &str,
+    width: u32,
+    height: u32,
+) {
+    let is_mobile = width < 768;
+    let tab_selector = if is_mobile {
+        ".bottom-tab"
+    } else {
+        ".desktop-tab"
+    };
+    let look = format!("{width}x{height} {theme}");
+    page.look(theme, width, height).await;
+    page.open(&server.url("/")).await;
+    page.until(
+        &format!("{look}: five tabs rendered"),
+        "const sel = arguments[0]; return document.querySelectorAll(sel).length === 5;",
+        json!([tab_selector]),
+    )
+    .await;
+
+    let bar_metrics = page
+        .js(
+            "const sel = arguments[0]; \
+             const rects = [...document.querySelectorAll(sel)].map((el) => el.getBoundingClientRect()); \
+             const tops = new Set(rects.map((r) => Math.round(r.top))); \
+             return { \
+               scrollWidth: document.documentElement.scrollWidth, \
+               rows: tops.size, \
+               minWidth: Math.min(...rects.map((r) => r.width)), \
+               minHeight: Math.min(...rects.map((r) => r.height)) \
+             };",
+            json!([tab_selector]),
+        )
+        .await;
+    assert_eq!(
+        bar_metrics["scrollWidth"], width,
+        "{look}: horizontal overflow on home tab: {bar_metrics}"
+    );
+    assert_eq!(
+        bar_metrics["rows"], 1,
+        "{look}: tab bar wrapped onto multiple rows: {bar_metrics}"
+    );
+    if is_mobile {
+        assert!(
+            bar_metrics["minWidth"].as_f64().unwrap() >= 48.0
+                && bar_metrics["minHeight"].as_f64().unwrap() >= 48.0,
+            "{look}: mobile tab target below 48px: {bar_metrics}"
+        );
+    }
+
+    page.js(
+        "const sel = arguments[0]; \
+         [...document.querySelectorAll(sel)].find((b) => b.textContent.includes('開発')).click();",
+        json!([tab_selector]),
+    )
+    .await;
+    page.until(
+        &format!("{look}: dev tab shows Hermes Agent"),
+        "return document.body.textContent.includes('Hermes Agent') && document.querySelectorAll('.card').length === 2;",
+        Value::Null,
+    )
+    .await;
+    let dev_width = page
+        .js("return document.documentElement.scrollWidth;", Value::Null)
+        .await;
+    assert_eq!(
+        dev_width, width,
+        "{look}: horizontal overflow on dev tab: {dev_width}"
+    );
+
+    page.js(
+        "const sel = arguments[0]; \
+         [...document.querySelectorAll(sel)].find((b) => b.textContent.includes('暮らし')).click();",
+        json!([tab_selector]),
+    )
+    .await;
+    page.until(
+        &format!("{look}: life tab excludes Hermes Agent"),
+        "return document.body.textContent.includes('Novel') && !document.body.textContent.includes('Hermes Agent');",
+        Value::Null,
+    )
+    .await;
+
+    page.js(
+        "const sel = arguments[0]; \
+         [...document.querySelectorAll(sel)].find((b) => b.textContent.includes('監視')).click();",
+        json!([tab_selector]),
+    )
+    .await;
+    page.until(
+        &format!("{look}: monitor tab excludes Hermes Agent"),
+        "return document.querySelectorAll('.monitor-card').length === 2 && !document.body.textContent.includes('Hermes Agent');",
+        Value::Null,
+    )
+    .await;
+}
+
+async fn dev_tab_isolates_services_and_fits_viewports(page: Arc<Page>, server: Arc<Server>) {
+    lay_dock(&page, dev_tab_sample_dock()).await;
+
+    for (width, height) in [(320, 640), (375, 812), (768, 1024), (1280, 720)] {
+        for theme in ["dark", "light"] {
+            assert_dev_tab_viewport(&page, &server, theme, width, height).await;
+        }
+    }
+
+    // Verify desktop keyboard ArrowRight navigation reaches the dev tab and moves focus.
+    page.look("dark", 1280, 720).await;
+    page.open(&server.url("/")).await;
+    page.until(
+        "desktop tabs ready",
+        "return document.querySelectorAll('.desktop-tab').length === 5;",
+        Value::Null,
+    )
+    .await;
+    page.js(
+        "document.querySelector('.desktop-tab').focus();",
+        Value::Null,
+    )
+    .await;
+    page.key("ArrowRight").await;
+    page.key("ArrowRight").await;
+    page.until(
+        "ArrowRight twice selects and focuses dev tab",
+        "const active = document.activeElement; \
+         return active && active.textContent.includes('開発') && active.getAttribute('aria-selected') === 'true' \
+             && document.body.textContent.includes('Hermes Agent');",
+        Value::Null,
+    )
+    .await;
+
+    // Verify empty tab:dev group renders clean empty state without overflow.
+    let mut empty_dev = structured_sample_dock();
+    empty_dev["groups"].as_array_mut().unwrap().push(json!({
+        "id": "dev-empty",
+        "title": "開発・エージェント",
+        "kind": "apps",
+        "tab": "dev",
+        "services": []
+    }));
+    lay_dock(&page, empty_dev).await;
+    page.look("dark", 375, 812).await;
+    page.open(&server.url("/")).await;
+    page.until(
+        "empty dev tab button visible",
+        "return [...document.querySelectorAll('.bottom-tab')].some((b) => b.textContent.includes('開発'));",
+        Value::Null,
+    )
+    .await;
+    page.js(
+        "[...document.querySelectorAll('.bottom-tab')].find((b) => b.textContent.includes('開発')).click();",
+        Value::Null,
+    )
+    .await;
+    page.until(
+        "empty dev state displayed",
+        "return document.body.textContent.includes('開発サービスがありません') && document.documentElement.scrollWidth === 375;",
         Value::Null,
     )
     .await;

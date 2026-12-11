@@ -12,6 +12,8 @@ import {
   resolveServiceTone,
   searchDock,
   studioGroups,
+  TABS,
+  visibleTabs,
 } from "./dock";
 
 function svc(overrides: Partial<ServiceView> & { id: string }): ServiceView {
@@ -203,5 +205,117 @@ describe("dock view helpers", () => {
     };
     expect(hasStructuredLayout(legacy, new Set())).toBe(false);
     expect(hasStructuredLayout(STRUCTURED_DOCK, new Set())).toBe(true);
+  });
+
+  it("isolates tab:dev groups, hides dev tab when absent, and preserves pins and search", () => {
+    expect(TABS.map((t) => t.id)).toEqual([
+      "home",
+      "studio",
+      "dev",
+      "life",
+      "monitor",
+    ]);
+    expect(visibleTabs(STRUCTURED_DOCK).map((t) => t.id)).toEqual([
+      "home",
+      "studio",
+      "life",
+      "monitor",
+    ]);
+
+    const dockWithDev: DockView = {
+      ...STRUCTURED_DOCK,
+      groups: [
+        ...STRUCTURED_DOCK.groups,
+        {
+          id: "dev-agents",
+          title: "開発・エージェント",
+          kind: "apps",
+          tab: "dev",
+          tone: "teal",
+          services: [
+            svc({
+              id: "agent-talk",
+              name: "Agent Talk",
+              note: "エージェント対話",
+              pinned: true,
+              has_data: true,
+            }),
+            svc({
+              id: "hermes-agent",
+              name: "Hermes Agent",
+              note: "自律エージェント",
+              status: "ok",
+              has_data: true,
+            }),
+          ],
+        },
+        {
+          id: "dev-empty",
+          title: "空の開発グループ",
+          kind: "apps",
+          tab: "dev",
+          services: [],
+        },
+      ],
+    };
+
+    expect(resolveGroupTab(dockWithDev.groups[4])).toBe("dev");
+    expect(visibleTabs(dockWithDev).map((t) => t.id)).toEqual([
+      "home",
+      "studio",
+      "dev",
+      "life",
+      "monitor",
+    ]);
+    expect(groupsForTab(dockWithDev, "dev", "all").map((g) => g.id)).toEqual([
+      "dev-agents",
+    ]);
+    expect(groupsForTab(dockWithDev, "life", "all").map((g) => g.id)).toEqual([
+      "apps",
+    ]);
+    expect(
+      groupsForTab(dockWithDev, "monitor", "all").map((g) => g.id),
+    ).toEqual(["infra"]);
+    expect(groupsForTab(dockWithDev, "studio", "all").map((g) => g.id)).toEqual(
+      ["studio-main", "studio-alt"],
+    );
+
+    expect(
+      pinnedServices(dockWithDev, new Set(["hermes-agent"])).map(
+        (p) => p.service.id,
+      ),
+    ).toEqual(["novel", "agent-talk", "hermes-agent"]);
+
+    expect(
+      searchDock(dockWithDev, "hermes").flatMap((g) =>
+        g.services.map((s) => s.id),
+      ),
+    ).toEqual(["hermes-agent"]);
+
+    // Fallback monitor tab (no explicit monitor group) must not duplicate tab:dev services.
+    const noMonitorDock: DockView = {
+      ...dockWithDev,
+      groups: dockWithDev.groups.filter((g) => g.kind !== "monitor"),
+    };
+    expect(
+      groupsForTab(noMonitorDock, "monitor", "all").map((g) => g.id),
+    ).not.toContain("dev-agents");
+
+    // Empty tab:dev group still exposes the dev tab but yields zero rendered groups.
+    const emptyDevDock: DockView = {
+      ...STRUCTURED_DOCK,
+      groups: [
+        ...STRUCTURED_DOCK.groups,
+        {
+          id: "dev-empty",
+          title: "空の開発グループ",
+          kind: "apps",
+          tab: "dev",
+          services: [],
+        },
+      ],
+    };
+    expect(visibleTabs(emptyDevDock).map((t) => t.id)).toContain("dev");
+    expect(groupsForTab(emptyDevDock, "dev", "all")).toEqual([]);
   });
 });

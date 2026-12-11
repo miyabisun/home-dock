@@ -29,6 +29,7 @@
     searchDock,
     studioGroups,
     TABS,
+    visibleTabs,
     type PinCols,
     type PinnedItem,
     type TabId,
@@ -93,6 +94,7 @@
   let homeStudios = $derived(dock ? studioGroups(dock, zoneFilter) : []);
   let homeBundles = $derived(dock ? homeGroups(dock) : []);
   let homePins = $derived(dock ? pinnedServices(dock, localPins) : []);
+  let tabs = $derived(dock ? visibleTabs(dock) : TABS);
   let tabGroups = $derived(
     dock ? groupsForTab(dock, activeTab, zoneFilter) : [],
   );
@@ -127,6 +129,12 @@
       });
 
     return () => controller.abort();
+  });
+
+  $effect(() => {
+    if (dock && !tabs.some((tab) => tab.id === activeTab)) {
+      activeTab = "home";
+    }
   });
 
   $effect(() => {
@@ -213,17 +221,23 @@
   function handleTabKeydown(event: KeyboardEvent, index: number) {
     let nextIndex: number | null = null;
     if (event.key === "ArrowRight") {
-      nextIndex = (index + 1) % TABS.length;
+      nextIndex = (index + 1) % tabs.length;
     } else if (event.key === "ArrowLeft") {
-      nextIndex = (index - 1 + TABS.length) % TABS.length;
+      nextIndex = (index - 1 + tabs.length) % tabs.length;
     } else if (event.key === "Home") {
       nextIndex = 0;
     } else if (event.key === "End") {
-      nextIndex = TABS.length - 1;
+      nextIndex = tabs.length - 1;
     }
     if (nextIndex !== null) {
       event.preventDefault();
-      activeTab = TABS[nextIndex].id;
+      activeTab = tabs[nextIndex].id;
+      const current = event.currentTarget as HTMLElement | null;
+      const buttons =
+        current?.parentElement?.querySelectorAll<HTMLButtonElement>(
+          '[role="tab"]',
+        );
+      buttons?.[nextIndex]?.focus();
     }
   }
 
@@ -329,12 +343,16 @@
   {#if viewState === "ready" && structured}
     <nav class="desktop-tabs" aria-label="表示切替">
       <div class="tablist" role="tablist">
-        {#each TABS as tab, i (tab.id)}
+        {#each tabs as tab, i (tab.id)}
           <button
             class="desktop-tab"
             class:selected={activeTab === tab.id && !isSearching}
             role="tab"
             type="button"
+            tabindex={(activeTab === tab.id && !isSearching) ||
+            (isSearching && i === 0)
+              ? 0
+              : -1}
             aria-selected={activeTab === tab.id && !isSearching}
             onclick={() => selectTab(tab.id)}
             onkeydown={(e) => handleTabKeydown(e, i)}
@@ -510,6 +528,10 @@
         {@render pinTileGrid(homePins)}
       </section>
     {/if}
+
+    {#if homeStudios.length === 0 && !hasMultiZones && homeBundles.length === 0 && homePins.length === 0}
+      <p class="state">ピン留めされたアプリがありません</p>
+    {/if}
   {:else if activeTab === "studio"}
     {#if hasMultiZones}
       <div class="tab-bar-head">
@@ -549,6 +571,14 @@
     {:else}
       {#each tabGroups as group (group.id)}
         {@render standardGroup(group)}
+      {/each}
+    {/if}
+  {:else if activeTab === "dev"}
+    {#if tabGroups.length === 0}
+      <p class="state">開発サービスがありません</p>
+    {:else}
+      {#each tabGroups as group (group.id)}
+        {@render standardGroup(group, true)}
       {/each}
     {/if}
   {:else if activeTab === "life"}
@@ -662,12 +692,16 @@
 {#if viewState === "ready" && structured}
   <nav class="bottom-nav" aria-label="メインナビゲーション">
     <div class="bottom-tablist" role="tablist">
-      {#each TABS as tab, i (tab.id)}
+      {#each tabs as tab, i (tab.id)}
         <button
           class="bottom-tab"
           class:selected={activeTab === tab.id && !isSearching}
           role="tab"
           type="button"
+          tabindex={(activeTab === tab.id && !isSearching) ||
+          (isSearching && i === 0)
+            ? 0
+            : -1}
           aria-selected={activeTab === tab.id && !isSearching}
           onclick={() => selectTab(tab.id)}
           onkeydown={(e) => handleTabKeydown(e, i)}
@@ -887,6 +921,7 @@
     color: var(--c-muted)
     font-size: var(--fs-sm)
     font-weight: 500
+    white-space: nowrap
     cursor: pointer
 
     &:hover
@@ -1355,7 +1390,8 @@
 
   .bottom-tablist
     display: grid
-    grid-template-columns: repeat(4, minmax(0, 1fr))
+    grid-auto-flow: column
+    grid-auto-columns: minmax(0, 1fr)
     height: 100%
 
   .bottom-tab
@@ -1390,4 +1426,8 @@
 
   .bottom-label
     line-height: 1.1
+    max-width: 100%
+    overflow: hidden
+    text-overflow: ellipsis
+    white-space: nowrap
 </style>
